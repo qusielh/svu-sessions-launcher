@@ -1,0 +1,25 @@
+# Build output
+bin/
+obj/
+publish/
+out/
+dist/
+
+# IDE / user settings
+.idea/
+.vs/
+*.user
+
+# Logs and scratch files
+*.log
+*.err
+error.log
+tmp/
+
+# Internal captures
+*.cap
+
+# Local app state / secrets
+credentials.dat
+settings.json
+session-debug.log
