@@ -56,11 +56,72 @@ public sealed class DownloadRow : ObservableObject
         set => SetProperty(ref _progress, value);
     }
 
-    private string _note = "";
+    private enum NoteSource
+    {
+        Text,
+        Key,
+        FileCount
+    }
+
+    private string _noteText = "";
+    private string? _noteKey;
+    private object[]? _noteArgs;
+    private NoteSource _noteSource = NoteSource.Text;
+
+    /// <summary>
+    /// The status-column note, resolved on every read. Notes fall into three
+    /// kinds: a literal path or engine message, a localized key with optional
+    /// arguments, and the queued file count whose Arabic plural is recomputed.
+    /// Storing translated text here left the note in the old language after a
+    /// switch, because the row outlives the page that rendered it.
+    /// </summary>
     public string Note
     {
-        get => _note;
-        set => SetProperty(ref _note, value);
+        get => _noteSource switch
+        {
+            NoteSource.Key => _noteArgs is null
+                ? Loc.Instance[_noteKey!]
+                : Loc.Instance.Format(_noteKey!, _noteArgs),
+            NoteSource.FileCount => Loc.Instance.FileCount(FileCount),
+            _ => _noteText
+        };
+        set
+        {
+            var wasText = _noteSource == NoteSource.Text;
+            _noteSource = NoteSource.Text;
+            _noteKey = null;
+            _noteArgs = null;
+
+            if (wasText)
+            {
+                SetProperty(ref _noteText, value);
+            }
+            else
+            {
+                _noteText = value;
+                OnPropertyChanged(nameof(Note));
+            }
+        }
+    }
+
+    /// <summary>Shows a localized note; the key is resolved again on every read.</summary>
+    public void SetNoteKey(string key, params object[] args)
+    {
+        _noteSource = NoteSource.Key;
+        _noteKey = key;
+        _noteArgs = args.Length == 0 ? null : args;
+        _noteText = "";
+        OnPropertyChanged(nameof(Note));
+    }
+
+    /// <summary>Shows the queued multi-file count, including the Arabic plural.</summary>
+    public void SetFileCountNote()
+    {
+        _noteSource = NoteSource.FileCount;
+        _noteKey = null;
+        _noteArgs = null;
+        _noteText = "";
+        OnPropertyChanged(nameof(Note));
     }
 
     public string StatusText => Status switch
@@ -76,13 +137,9 @@ public sealed class DownloadRow : ObservableObject
     {
         OnPropertyChanged(nameof(StatusText));
 
-        // The pre-download count is a note, not a status, so it would otherwise
-        // keep the language it was created in. Never overwrite a path or error
-        // from a finished row.
-        if (Status == DownloadStatus.Queued && FileCount > 1)
-        {
-            Note = Loc.Instance.FileCount(FileCount);
-        }
+        // The getter resolves keyed and file-count notes in the active language.
+        // Literal paths and engine messages must not be overwritten.
+        OnPropertyChanged(nameof(Note));
     }
 }
 
@@ -477,11 +534,24 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         }
     }
 
-    private string _errorMessage = "";
-    public string ErrorMessage
+    private string? _errorKey;
+
+    /// <summary>
+    /// The drawer error, resolved from its key on every read. A failed pass can
+    /// stay on screen across a language switch; storing the sentence meant the
+    /// page kept showing the language the failure happened in.
+    /// </summary>
+    public string ErrorMessage => _errorKey is null ? "" : Loc.Instance[_errorKey];
+
+    private void SetError(string? key)
     {
-        get => _errorMessage;
-        private set => SetProperty(ref _errorMessage, value);
+        if (string.Equals(_errorKey, key, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _errorKey = key;
+        OnPropertyChanged(nameof(ErrorMessage));
     }
 
     private bool _isDownloading;
@@ -513,11 +583,25 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         }
     }
 
-    private string _statusMessage = "";
-    public string StatusMessage
+    private string? _statusKey;
+    private object[]? _statusArgs;
+
+    /// <summary>
+    /// The drawer status line, resolved from its key on every read. This covers
+    /// the live "cancelling" state and the finished summary, both of which can
+    /// survive a language switch.
+    /// </summary>
+    public string StatusMessage => _statusKey is null
+        ? ""
+        : _statusArgs is null
+            ? Loc.Instance[_statusKey]
+            : Loc.Instance.Format(_statusKey, _statusArgs);
+
+    private void SetStatusKey(string key, params object[] args)
     {
-        get => _statusMessage;
-        private set => SetProperty(ref _statusMessage, value);
+        _statusKey = key;
+        _statusArgs = args.Length == 0 ? null : args;
+        OnPropertyChanged(nameof(StatusMessage));
     }
 
     public int SelectedCount => Sessions.Count(row => row.IsSelected);
@@ -1678,7 +1762,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
                 {
                     // Shown in the status column until the download starts, so
                     // a bundle is not mistaken for a single recording.
-                    row.Note = Loc.Instance.FileCount(session.Files.Count);
+                    row.SetFileCountNote();
                 }
                 row.PropertyChanged += OnRowPropertyChanged;
                 Sessions.Add(row);
@@ -1873,7 +1957,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         ClearStatusMessage();
 
         HasError = false;
-        ErrorMessage = "";
+        SetError(null);
         _failedStep = null;
 
         try
@@ -1894,7 +1978,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             _failedStep = step;
             ClearStatusMessage();
             HasError = true;
-            ErrorMessage = Loc.Instance["download.error"];
+            SetError("download.error");
             return false;
         }
         finally
@@ -1926,17 +2010,12 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             row.RefreshLocalization();
         }
 
-        // The finished summary is a localized sentence, not a stored string.
-        // Rebuild it from the counts so switching language does not leave the
-        // previous run's result in the old language. While a download is
-        // running the status text belongs to that run, not to the last one.
-        if (!IsDownloading)
-        {
-            RefreshDownloadSummary();
-        }
-
+        // The status line is key-backed, so it resolves in the new language
+        // without rebuilding the sentence. The summary is only shown after a
+        // run has ended; while one is running the status belongs to that run.
         OnPropertyChanged(nameof(SelectedCountText));
         OnPropertyChanged(nameof(StatusMessage));
+        OnPropertyChanged(nameof(ErrorMessage));
     }
 
     /// <summary>
@@ -1951,11 +2030,18 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             return;
         }
 
-        StatusMessage = _lastCancelled
-            ? Loc.Instance["download.cancelledAll"]
-            : _lastFailed > 0
-                ? Loc.Instance.Format("download.doneSome", _lastDone, _lastFailed)
-                : Loc.Instance.Format("download.done", _lastDone);
+        if (_lastCancelled)
+        {
+            SetStatusKey("download.cancelledAll");
+        }
+        else if (_lastFailed > 0)
+        {
+            SetStatusKey("download.doneSome", _lastDone, _lastFailed);
+        }
+        else
+        {
+            SetStatusKey("download.done", _lastDone);
+        }
     }
 
     /// <summary>
@@ -1965,7 +2051,9 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private void ClearStatusMessage()
     {
         _hasSummary = false;
-        StatusMessage = "";
+        _statusKey = null;
+        _statusArgs = null;
+        OnPropertyChanged(nameof(StatusMessage));
     }
 
     private void RelabelAll()
@@ -2032,7 +2120,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private void Cancel()
     {
         _downloadCts?.Cancel();
-        StatusMessage = Loc.Instance["download.cancelling"];
+        SetStatusKey("download.cancelling");
     }
 
     private async Task DownloadAsync()
@@ -2104,7 +2192,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
                 var request = PrepareDownload(row, layout);
                 if (request is null)
                 {
-                    MarkFailed(row, Loc.Instance["download.error.noLink"]);
+                    MarkFailed(row, "download.error.noLink");
                     failed++;
                     continue;
                 }
@@ -2133,7 +2221,10 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             }
             catch (Exception ex)
             {
-                MarkFailed(row, ex.Message);
+                // The exception text is transport or filesystem detail: log it,
+                // but show the localized generic reason so it can re-translate.
+                Log.Write($"download planning failed: {ex}");
+                MarkFailed(row, "download.error.file");
                 failed++;
             }
         }
@@ -2162,7 +2253,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
                 var request = PrepareDownload(row, layout);
                 if (request is null)
                 {
-                    MarkFailed(row, Loc.Instance["download.error.noLink"]);
+                    MarkFailed(row, "download.error.noLink");
                     failed++;
                 }
                 else
@@ -2177,7 +2268,8 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             }
             catch (Exception ex)
             {
-                MarkFailed(row, ex.Message);
+                Log.Write($"download planning failed: {ex}");
+                MarkFailed(row, "download.error.file");
                 failed++;
             }
         }
@@ -2278,7 +2370,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
 
                 if (total > 1)
                 {
-                    row.Note = Loc.Instance.Format("download.fileProgress", index + 1, total);
+                    row.SetNoteKey("download.fileProgress", index + 1, total);
                 }
 
                 var progress = new Progress<DownloadProgress>(report =>
@@ -2297,9 +2389,14 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
 
                     if (report.Attempt > 1)
                     {
-                        row.Note = total > 1
-                            ? Loc.Instance.Format("download.fileRetrying", index + 1, total)
-                            : Loc.Instance["download.retrying"];
+                        if (total > 1)
+                        {
+                            row.SetNoteKey("download.fileRetrying", index + 1, total);
+                        }
+                        else
+                        {
+                            row.SetNoteKey("download.retrying");
+                        }
                     }
                 });
 
@@ -2330,14 +2427,19 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
             {
                 row.Status = DownloadStatus.Done;
                 row.Progress = 1;
-                row.Note = total > 1
-                    ? Loc.Instance.Format("download.filesSaved", total, request.BundlePath)
-                    : request.Files[0].RelativePath;
+                if (total > 1)
+                {
+                    row.SetNoteKey("download.filesSaved", total, request.BundlePath);
+                }
+                else
+                {
+                    row.Note = request.Files[0].RelativePath;
+                }
+
                 return DownloadOutcome.Completed;
             }
 
-            MarkFailed(row, Loc.Instance.Format(
-                "download.bundleFailed", total - failed, total, firstFailed));
+            MarkFailed(row, "download.bundleFailed", total - failed, total, firstFailed);
             return DownloadOutcome.Failed;
         }
         catch (OperationCanceledException)
@@ -2348,7 +2450,7 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             Log.Write($"recording download failed: {ex}");
-            MarkFailed(row, Loc.Instance["download.error.file"]);
+            MarkFailed(row, "download.error.file");
             return DownloadOutcome.Failed;
         }
     }
@@ -2360,10 +2462,16 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         row.Note = "";
     }
 
-    private static void MarkFailed(DownloadRow row, string reason)
+    private static void MarkFailed(DownloadRow row, string reasonKey, params object[] args)
     {
         row.Status = DownloadStatus.Failed;
-        row.Note = string.IsNullOrWhiteSpace(reason) ? Loc.Instance["download.status.failed"] : reason;
+        if (string.IsNullOrWhiteSpace(reasonKey))
+        {
+            reasonKey = "download.status.failed";
+            args = Array.Empty<object>();
+        }
+
+        row.SetNoteKey(reasonKey, args);
         Log.Write($"download failed for {row.Course} / {row.Order}: {row.Note}");
     }
 
