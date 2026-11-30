@@ -104,6 +104,18 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     private readonly AppSettings _settings;
     private readonly HashSet<string> _usedNames = new(StringComparer.OrdinalIgnoreCase);
 
+    // The all-classes pass keeps one fully cascaded WebForms client between
+    // passes, so a repeat pass inside the reuse window starts at the class grid
+    // instead of replaying five requests. It must not be the UI's _client: a
+    // filter change cancels the pass and posts a new cascade on the UI client,
+    // and two postbacks on one WebForms session corrupt its view state. The
+    // semaphore makes a canceled pass finish unwinding before the next pass
+    // reuses or replaces the session.
+    private SvuDownloadClient? _availabilityClient;
+    private FilterChain? _availabilityChain;
+    private DateTimeOffset _availabilityPreparedAt;
+    private readonly SemaphoreSlim _availabilityGate = new(1, 1);
+
     // Each all-classes worker owns a WebForms session, so it needs its own
     // client. The availability harness replaces this factory with one that
     // points at a deterministic fake archive; the app keeps the real URL.
@@ -945,17 +957,174 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
     }
 
     // Three independent WebForms sessions. Each worker replays the filter
-    // cascade once, then walks whole classes from a shared queue. The bound is
+    // cascade once, then shares class and row work with the others. The bound is
     // deliberately small: every worker is a separate server session, and the
     // archive is a university service, not a CDN. Three still cuts a
     // twenty-class scan to roughly a third of its serial wall time while
     // keeping the request burst modest on the 2-core target.
     private const int AvailabilityWorkers = 3;
 
-    private sealed class AvailabilityState
+    // A cold pass has to replay the cascade on every worker anyway, so starting
+    // the helpers beside worker 0 costs no extra wall time for three or more
+    // classes. A warm pass already has a prepared client; its helpers wait
+    // until a discovered class proves there are enough uncached rows to pay for
+    // their own cascade. Ten or more classes always start them because class
+    // discovery, not row selection, is then the bottleneck.
+    private const int AvailabilityColdEagerClasses = 3;
+    private const int AvailabilityEagerClasses = 10;
+    private const int AvailabilityHelperRowThreshold = 6;
+
+    // A WebForms session is a server resource. Reusing the prepared client is
+    // bounded so a long-idle session cannot silently turn into a login page or
+    // an empty grid; the archive's own expiry is not measured. Retry after a
+    // failure always opens a fresh client.
+    private static readonly TimeSpan AvailabilityReuseWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// One class in the all-classes pass. Discovery is claimed once; the row
+    /// list is published before <see cref="Discovered"/> is set, and row
+    /// indices are then claimed one at a time across every worker. A long class
+    /// can therefore be shared by the other workers instead of becoming one
+    /// worker's tail.
+    /// </summary>
+    private sealed class AvailabilityClass
     {
-        public int Next = -1;
-        public Exception? Failure;
+        public AvailabilityClass(SvuOption option) => Option = option;
+
+        public SvuOption Option { get; }
+        public SvuSession[] Rows = Array.Empty<SvuSession>();
+        public bool[] Cached = Array.Empty<bool>();
+        public int DiscoveryClaimed;
+        public int Discovered;
+        public int NextRow = -1;
+        public int Processed;
+    }
+
+    /// <summary>
+    /// Shared state for one all-classes pass. The plan owns the helper gate and
+    /// the first failure; workers never throw a pass failure at each other, so
+    /// every task can stop at a defined point before the pass is rethrown once.
+    /// </summary>
+    private sealed class AvailabilityPlan : IDisposable
+    {
+        private readonly TaskCompletionSource _helpers =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly CancellationTokenSource _helpersStop;
+        private Exception? _failure;
+
+        public AvailabilityPlan(IReadOnlyList<SvuOption> options, CancellationToken cancellationToken)
+        {
+            Classes = options.Select(option => new AvailabilityClass(option)).ToArray();
+            _helpersStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        }
+
+        public AvailabilityClass[] Classes { get; }
+        public Exception? Failure => Volatile.Read(ref _failure);
+        public Task HelpersEnabled => _helpers.Task;
+        public CancellationToken HelperToken => _helpersStop.Token;
+
+        // Total uncached rows discovered by this pass. The threshold uses the
+        // total rather than the still-unchecked rows so a class with five rows
+        // followed by another class with five rows can still reach it; a warm
+        // pass with only cached rows stays at zero and opens no helper.
+        public int DiscoveredUncached;
+
+        public void EnableHelpers() => _helpers.TrySetResult();
+
+        public void MarkComplete()
+        {
+            EnableHelpers();
+
+            // A helper that is still replaying its cascade after the last row
+            // was claimed is pure latency and server load. Cancel it so the
+            // pass can return without waiting for a cascade nobody needs.
+            _helpersStop.Cancel();
+        }
+
+        public void Fail(Exception failure)
+        {
+            Interlocked.CompareExchange(ref _failure, failure, null);
+
+            // A helper may be waiting on the row threshold or replaying its
+            // cascade when the pass fails. Releasing and cancelling it here
+            // prevents a deadlock and stops pointless postbacks; the helper
+            // checks Failure and IsComplete before doing any work.
+            EnableHelpers();
+            _helpersStop.Cancel();
+        }
+
+        public AvailabilityClass? ClaimDiscovery()
+        {
+            foreach (var item in Classes)
+            {
+                if (Interlocked.CompareExchange(ref item.DiscoveryClaimed, 1, 0) == 0)
+                {
+                    return item;
+                }
+            }
+
+            return null;
+        }
+
+        public AvailabilityClass? TryStealRow(out int index)
+        {
+            foreach (var item in Classes)
+            {
+                if (Volatile.Read(ref item.Discovered) == 0)
+                {
+                    continue;
+                }
+
+                // A row index belongs to exactly one claimer. Cached rows are
+                // claimed too, but the claimer skips their postback.
+                int claimed = Interlocked.Increment(ref item.NextRow);
+                if (claimed < item.Rows.Length)
+                {
+                    index = claimed;
+                    return item;
+                }
+            }
+
+            index = -1;
+            return null;
+        }
+
+        public bool IsComplete()
+        {
+            foreach (var item in Classes)
+            {
+                if (Volatile.Read(ref item.Discovered) == 0
+                    || Volatile.Read(ref item.Processed) < item.Rows.Length)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        public void NoteDiscovered(int uncachedRows)
+        {
+            Interlocked.Add(ref DiscoveredUncached, uncachedRows);
+            if (Volatile.Read(ref DiscoveredUncached) >= AvailabilityHelperRowThreshold)
+            {
+                EnableHelpers();
+            }
+        }
+
+        public void Dispose() => _helpersStop.Dispose();
+    }
+
+    /// <summary>
+    /// The class and row index currently selected on one worker's WebForms
+    /// form. A stolen row is mapped by <see cref="SvuSession.CacheKey"/>, never
+    /// by the index another worker saw, because a class grid can shift between
+    /// two postbacks.
+    /// </summary>
+    private sealed class WorkerForm
+    {
+        public string? ClassValue;
+        public Dictionary<string, int> RowIndices = new(StringComparer.Ordinal);
     }
 
     private sealed record FilterChain(string Term, string Program, string Course, string Tutor);
@@ -1008,113 +1177,422 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         }
 
         var chain = CaptureFilterChain();
-        var collected = new List<SvuSession>?[classes.Count];
-        var state = new AvailabilityState();
 
-        var workers = Math.Min(AvailabilityWorkers, classes.Count);
-        var tasks = new List<Task>(workers);
-        for (int w = 0; w < workers; w++)
+        // Only one pass owns the prepared WebForms session at a time. A
+        // superseded pass cancels and releases the gate after its postbacks
+        // unwind, so Retry cannot interleave two requests on one view state.
+        await _availabilityGate.WaitAsync(cancellationToken);
+        try
         {
-            tasks.Add(Task.Run(async () =>
+            var plan = new AvailabilityPlan(classes, cancellationToken);
+            bool prepared = CanReuseAvailabilityClient(chain);
+
+            if (classes.Count >= AvailabilityEagerClasses
+                || (!prepared && classes.Count >= AvailabilityColdEagerClasses))
             {
-                try
+                plan.EnableHelpers();
+            }
+
+            int workers = Math.Min(AvailabilityWorkers, classes.Count);
+            var tasks = new Task[workers];
+            for (int worker = 0; worker < workers; worker++)
+            {
+                int index = worker;
+                tasks[worker] = Task.Run(
+                    () => RunAvailabilityWorkerAsync(index, plan, chain, cancellationToken),
+                    CancellationToken.None);
+            }
+
+            bool invalidate = false;
+            try
+            {
+                await Task.WhenAll(tasks);
+
+                if (plan.Failure is { } failure)
                 {
-                    using var client = await OpenPreparedClientAsync(chain, cancellationToken).ConfigureAwait(false);
-                    while (Volatile.Read(ref state.Failure) == null)
+                    invalidate = true;
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+                }
+
+                // Merge in class order, then in archive order inside each
+                // class. The work itself was claimed out of order, but the list
+                // must not reshuffle between passes.
+                var merged = new List<SvuSession>();
+                foreach (var item in plan.Classes)
+                {
+                    foreach (var session in item.Rows)
                     {
-                        int index = Interlocked.Increment(ref state.Next);
-                        if (index >= classes.Count)
+                        if (session.Files.Count > 0)
                         {
-                            break;
+                            merged.Add(session);
                         }
-
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var page = await client.ChooseAsync(
-                            SvuDownloadClient.ClassControl, classes[index].Value, cancellationToken).ConfigureAwait(false);
-
-                        var available = new List<SvuSession>();
-                        if (page.HasSessionsGrid)
-                        {
-                            foreach (var session in page.Sessions)
-                            {
-                                cancellationToken.ThrowIfCancellationRequested();
-                                session.ClassValue = classes[index].Value;
-
-                                // A fresh answer skips the only expensive step
-                                // in the pass: the per-row postback. The class
-                                // grid is still fetched every time, so a newly
-                                // scheduled session is always discovered and
-                                // checked instead of being hidden by the cache.
-                                if (_availability is not null
-                                    && _availability.TryGet(session, out var cached))
-                                {
-                                    if (cached.Count == 0)
-                                    {
-                                        continue;
-                                    }
-
-                                    session.Files.Clear();
-                                    session.Files.AddRange(cached);
-                                    available.Add(session);
-                                    continue;
-                                }
-
-                                var selected = await client.SelectRowAsync(session.Index, cancellationToken).ConfigureAwait(false);
-                                _availability?.Set(session, selected.FileLinks);
-                                if (selected.FileLinks.Count == 0)
-                                {
-                                    continue;
-                                }
-
-                                session.Files.Clear();
-                                session.Files.AddRange(selected.FileLinks);
-                                available.Add(session);
-                            }
-                        }
-
-                        collected[index] = available;
                     }
                 }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    // Keep the first failure and stop the other workers before
-                    // they start another class. The pass fails as a whole so a
-                    // partial list can never look like "these sessions have no
-                    // recordings"; Retry repeats the pass.
-                    Interlocked.CompareExchange(ref state.Failure, ex, null);
-                }
-            }, cancellationToken));
-        }
 
-        // No ConfigureAwait(false): PopulateSessions below updates the bound
-        // ObservableCollection and must resume on the UI thread.
-        await Task.WhenAll(tasks);
+                // Persist only a complete pass. A failure or cancellation above
+                // throws before this point, so a partial set of answers cannot
+                // make the next pass look complete.
+                _availability?.Save();
 
-        if (state.Failure != null)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(state.Failure).Throw();
-        }
-
-        var merged = new List<SvuSession>();
-        foreach (var bucket in collected)
-        {
-            if (bucket != null)
+                ClearStatusMessage();
+                PopulateSessions(merged, null);
+            }
+            catch (OperationCanceledException)
             {
-                merged.AddRange(bucket);
+                // A canceled postback may have reached the server after the
+                // response was abandoned. The next pass must not reuse a form
+                // whose view state may be half-used.
+                invalidate = true;
+                throw;
+            }
+            catch
+            {
+                invalidate = true;
+                throw;
+            }
+            finally
+            {
+                plan.Dispose();
+
+                if (invalidate)
+                {
+                    // A failed or canceled session must not serve the next
+                    // pass. Retry opens a fresh client and replays the cascade.
+                    DiscardAvailabilityClient();
+                }
+            }
+        }
+        finally
+        {
+            _availabilityGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Runs one all-classes worker: worker 0 drives the prepared client, the
+    /// others open their own client only when the plan has enough work. Every
+    /// failure is recorded on the plan so the pass fails as a whole; a genuine
+    /// cancellation is rethrown so the caller can treat it as superseded.
+    /// </summary>
+    private async Task RunAvailabilityWorkerAsync(
+        int worker, AvailabilityPlan plan, FilterChain chain, CancellationToken cancellationToken)
+    {
+        SvuDownloadClient? owned = null;
+        try
+        {
+            SvuDownloadClient client;
+            if (worker == 0)
+            {
+                client = await GetPreparedAvailabilityClientAsync(chain, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                // A helper waits until worker 0 has discovered enough uncached
+                // rows (or the class count made it eager). Fail and completion
+                // both release this gate; the helper token also aborts a
+                // cascade that the completed pass no longer needs.
+                await plan.HelpersEnabled.WaitAsync(plan.HelperToken).ConfigureAwait(false);
+                if (plan.Failure != null || plan.IsComplete())
+                {
+                    return;
+                }
+
+                owned = await OpenPreparedClientAsync(chain, plan.HelperToken).ConfigureAwait(false);
+                if (plan.Failure != null || plan.IsComplete())
+                {
+                    return;
+                }
+
+                client = owned;
+            }
+
+            await RunAvailabilityLoopAsync(client, plan, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (plan.IsComplete() || plan.Failure != null)
+        {
+            // The pass finished (or failed) while this helper was still
+            // opening its client. That cancellation is expected, not a pass
+            // failure; the worker that ended the pass reports the result.
+            return;
+        }
+        catch (Exception ex)
+        {
+            // A per-request timeout is an OperationCanceledException too, but
+            // the pass itself was not canceled. Record it as a failure instead
+            // of letting an empty list look like a completed pass.
+            plan.Fail(ex);
+        }
+        finally
+        {
+            owned?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Claims class discovery first, then individual rows. A worker stays on a
+    /// class while the class keeps yielding rows and re-selects the class only
+    /// when it moves to another one or steals from a class another worker owns.
+    /// </summary>
+    private async Task RunAvailabilityLoopAsync(
+        SvuDownloadClient client, AvailabilityPlan plan, CancellationToken cancellationToken)
+    {
+        var form = new WorkerForm();
+
+        while (plan.Failure is null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var owned = plan.ClaimDiscovery();
+            if (owned is not null)
+            {
+                await DiscoverClassAsync(owned, client, form, plan, cancellationToken)
+                    .ConfigureAwait(false);
+
+                while (plan.Failure is null)
+                {
+                    int index = Interlocked.Increment(ref owned.NextRow);
+                    if (index >= owned.Rows.Length)
+                    {
+                        break;
+                    }
+
+                    await CheckSessionAsync(owned, index, client, form, plan, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                continue;
+            }
+
+            // Every class is already claimed. Take a row instead of waiting for
+            // its owner to finish; this is what keeps one long class from
+            // becoming the whole pass's tail.
+            var stolen = plan.TryStealRow(out int row);
+            if (stolen is not null)
+            {
+                if (!string.Equals(form.ClassValue, stolen.Option.Value, StringComparison.Ordinal))
+                {
+                    await SelectClassAsync(stolen, client, form, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                await CheckSessionAsync(stolen, row, client, form, plan, cancellationToken)
+                    .ConfigureAwait(false);
+                continue;
+            }
+
+            if (plan.IsComplete())
+            {
+                // Release helpers that are still waiting for the row threshold
+                // and abort a cascade that no longer has work. They see the
+                // completed plan and exit without another postback.
+                plan.MarkComplete();
+                return;
+            }
+
+            // Another worker owns a class that has not published its rows yet,
+            // or a row claim is still in flight. Wait without spinning.
+            await Task.Delay(20, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Fetches one class grid and publishes its rows. The grid is fetched on
+    /// every pass, so a newly scheduled session is always discovered; the cache
+    /// only skips the per-row postback for rows it already knows.
+    /// </summary>
+    private async Task DiscoverClassAsync(
+        AvailabilityClass item,
+        SvuDownloadClient client,
+        WorkerForm form,
+        AvailabilityPlan plan,
+        CancellationToken cancellationToken)
+    {
+        var page = await client.ChooseAsync(
+            SvuDownloadClient.ClassControl, item.Option.Value, cancellationToken).ConfigureAwait(false);
+
+        form.ClassValue = item.Option.Value;
+        form.RowIndices.Clear();
+
+        var rows = page.HasSessionsGrid ? page.Sessions : new List<SvuSession>();
+        var sessions = new SvuSession[rows.Count];
+        var cached = new bool[rows.Count];
+        int uncached = 0;
+
+        for (int i = 0; i < rows.Count; i++)
+        {
+            var session = rows[i];
+            session.ClassValue = item.Option.Value;
+            sessions[i] = session;
+            form.RowIndices[session.CacheKey] = session.Index;
+
+            if (_availability is not null
+                && _availability.TryGet(session, out var links))
+            {
+                cached[i] = true;
+                if (links.Count > 0)
+                {
+                    session.Files.AddRange(links);
+                }
+            }
+            else
+            {
+                uncached++;
             }
         }
 
-        // Persist only a complete pass. A failure or cancellation above throws
-        // before this point, so a partial set of answers cannot make the next
-        // pass look complete.
-        _availability?.Save();
+        item.Rows = sessions;
+        item.Cached = cached;
 
-        ClearStatusMessage();
-        PopulateSessions(merged, null);
+        // Publish the whole row set before any other worker can claim a row.
+        Volatile.Write(ref item.Discovered, 1);
+        plan.NoteDiscovered(uncached);
+    }
+
+    /// <summary>
+    /// Re-selects a class on a worker that stole one of its rows. The fresh
+    /// grid is mapped by cache key because the row indices can shift between
+    /// two postbacks; a session that disappeared is skipped, not guessed.
+    /// </summary>
+    private static async Task SelectClassAsync(
+        AvailabilityClass item,
+        SvuDownloadClient client,
+        WorkerForm form,
+        CancellationToken cancellationToken)
+    {
+        var page = await client.ChooseAsync(
+            SvuDownloadClient.ClassControl, item.Option.Value, cancellationToken).ConfigureAwait(false);
+
+        form.ClassValue = item.Option.Value;
+        form.RowIndices.Clear();
+        if (page.HasSessionsGrid)
+        {
+            foreach (var session in page.Sessions)
+            {
+                form.RowIndices[session.CacheKey] = session.Index;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Answers one claimed session. A cached row costs no postback. An uncached
+    /// row selects its class first when this worker is on another class, then
+    /// selects the row by the index from the latest grid for that cache key.
+    /// </summary>
+    private async Task CheckSessionAsync(
+        AvailabilityClass item,
+        int index,
+        SvuDownloadClient client,
+        WorkerForm form,
+        AvailabilityPlan plan,
+        CancellationToken cancellationToken)
+    {
+        var session = item.Rows[index];
+        if (item.Cached[index])
+        {
+            // DiscoverClassAsync already restored the links from the cache.
+            Interlocked.Increment(ref item.Processed);
+            return;
+        }
+
+        if (!string.Equals(form.ClassValue, item.Option.Value, StringComparison.Ordinal))
+        {
+            await SelectClassAsync(item, client, form, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (!form.RowIndices.TryGetValue(session.CacheKey, out int freshIndex))
+        {
+            // The archive no longer lists this session. It has no recording to
+            // offer and is not a transport failure.
+            Interlocked.Increment(ref item.Processed);
+            return;
+        }
+
+        var selected = await client.SelectRowAsync(freshIndex, cancellationToken).ConfigureAwait(false);
+        _availability?.Set(session, selected.FileLinks);
+
+        session.Files.Clear();
+        session.Files.AddRange(selected.FileLinks);
+        Interlocked.Increment(ref item.Processed);
+    }
+
+    /// <summary>
+    /// True when the prepared client still belongs to this filter chain and is
+    /// inside the reuse window. The pass holds the availability gate, so the
+    /// caller is the only one that can replace the client.
+    /// </summary>
+    private bool CanReuseAvailabilityClient(FilterChain chain)
+    {
+        lock (_clientGate)
+        {
+            return IsAvailabilityClientFresh(chain);
+        }
+    }
+
+    private bool IsAvailabilityClientFresh(FilterChain chain) =>
+        _availabilityClient is not null
+        && _availabilityChain == chain
+        && DateTimeOffset.UtcNow - _availabilityPreparedAt <= AvailabilityReuseWindow;
+
+    /// <summary>
+    /// Returns the prepared client for worker 0, replaying the cascade only
+    /// when there is no fresh client for this chain. The availability gate is
+    /// held by the pass, so a canceled pass has already released the form.
+    /// </summary>
+    private async Task<SvuDownloadClient> GetPreparedAvailabilityClientAsync(
+        FilterChain chain, CancellationToken cancellationToken)
+    {
+        lock (_clientGate)
+        {
+            if (_disposed)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            if (IsAvailabilityClientFresh(chain))
+            {
+                return _availabilityClient!;
+            }
+        }
+
+        // The old client belongs to a different chain, is past the reuse
+        // window, or came from a failed pass. No worker can still be using it:
+        // this pass holds the gate and the previous pass released it.
+        DiscardAvailabilityClient();
+
+        var client = await OpenPreparedClientAsync(chain, cancellationToken).ConfigureAwait(false);
+        lock (_clientGate)
+        {
+            if (_disposed)
+            {
+                client.Dispose();
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            _availabilityClient = client;
+            _availabilityChain = chain;
+            _availabilityPreparedAt = DateTimeOffset.UtcNow;
+        }
+
+        return client;
+    }
+
+    private void DiscardAvailabilityClient()
+    {
+        SvuDownloadClient? client;
+        lock (_clientGate)
+        {
+            client = _availabilityClient;
+            _availabilityClient = null;
+            _availabilityChain = null;
+            _availabilityPreparedAt = default;
+        }
+
+        client?.Dispose();
     }
 
     /// <summary>
@@ -1974,12 +2452,18 @@ public sealed class DownloadsViewModel : ObservableObject, IDisposable
         _downloadCts?.Dispose();
 
         SvuDownloadClient? client;
+        SvuDownloadClient? availability;
         lock (_clientGate)
         {
             client = _client;
             _client = null;
+            availability = _availabilityClient;
+            _availabilityClient = null;
+            _availabilityChain = null;
+            _availabilityPreparedAt = default;
         }
 
         client?.Dispose();
+        availability?.Dispose();
     }
 }
