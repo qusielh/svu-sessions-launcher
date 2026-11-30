@@ -14,6 +14,10 @@
     const GAP = 8;
     const TOP = 13;
     const OVERSCAN = 5;
+    // Hover transitions are suppressed for this long after the last scroll
+    // event. The window is longer than a wheel tick gap, so a continuous flick
+    // never re-enables them mid-scroll.
+    const SCROLL_IDLE_MS = 160;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     let state = null;
@@ -21,6 +25,7 @@
     let dataSignature = "";
     let stringsLanguage = null;
     let scrollFrame = 0;
+    let scrollIdleTimer = 0;
     let listBound = false;
     let hadList = false;
     let pendingSessions = null;
@@ -931,6 +936,18 @@
     }
 
     function onScroll() {
+        // A stationary pointer hovers a different card on every scroll frame.
+        // Letting each one animate its border, background, shadow and lift
+        // turns a flick into hundreds of style recalculations per second and
+        // visibly drops frames on a long timetable. The final hover style is
+        // unchanged; only its interpolation is skipped while the list moves.
+        const list = $("#sessionList");
+        list.classList.add("is-scrolling");
+        clearTimeout(scrollIdleTimer);
+        scrollIdleTimer = setTimeout(function () {
+            list.classList.remove("is-scrolling");
+        }, SCROLL_IDLE_MS);
+
         if (scrollFrame) {
             return;
         }

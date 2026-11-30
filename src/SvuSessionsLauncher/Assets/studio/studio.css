@@ -2716,6 +2716,17 @@ html[dir="rtl"] .drawer.is-closing {
     transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.18s ease, transform 0.18s ease;
 }
 
+/* While the list is scrolling, a stationary pointer crosses a new card every
+   frame. Animating each hover would recalculate style for the whole visible
+   window on every frame; the final hover style is identical, so only the
+   interpolation is skipped. The class is removed 160 ms after the last scroll
+   event, restoring normal hover transitions when the list is still. */
+.list.is-scrolling .ticket,
+.list.is-scrolling .ticket::before,
+.list.is-scrolling .ticket-launch {
+    transition: none;
+}
+
 .ticket:hover {
     transform: translateY(-1px);
     z-index: 1;
