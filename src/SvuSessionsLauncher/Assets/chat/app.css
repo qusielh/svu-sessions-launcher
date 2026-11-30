@@ -1162,13 +1162,13 @@ html[dir="rtl"] .msg.out {
   max-width: 100%;
 }
 
-.msg.out .bubble-wrap {
-  align-items: flex-end;
-}
-
 /* The wrap's cross axis follows the inline direction, so flex-end would push
-   the name and bubble to the left in Arabic, away from the avatar. */
-html[dir="rtl"] .bubble-wrap {
+   the name and bubble to the left in Arabic, away from the avatar. This rule
+   must cover outgoing rows too: a separate `.msg.out .bubble-wrap` declaration
+   had higher specificity, stayed at flex-end in RTL, and moved the green self
+   bubble left while every incoming bubble stayed against the avatar. */
+html[dir="rtl"] .bubble-wrap,
+html[dir="rtl"] .msg.out .bubble-wrap {
   align-items: flex-start;
 }
 
