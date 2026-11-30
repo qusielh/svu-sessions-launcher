@@ -191,6 +191,7 @@ public static class ThemeManager
         new AppearancePreset("mint-dark", "Mint Dark", AppTheme.Dark, "mint"),
         new AppearancePreset("steel-light", "Steel Light", AppTheme.Light, "steel"),
         new AppearancePreset("ocean-light", "Ocean Light", AppTheme.Light, "ocean"),
+        new AppearancePreset("forest-dark", "Forest", AppTheme.Dark, "green"),
     };
 
     /// <summary>
