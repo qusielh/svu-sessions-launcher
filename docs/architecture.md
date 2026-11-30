@@ -141,9 +141,10 @@ The input and Send button share an explicit 32 px one-line height with a 20 px l
 Cairo and Rubik have different font metrics. WPF `FlowDirection` already mirrors margins, so the
 caption keeps flow-relative margins instead of swapping them by hand.
 
-Usernames are English data, so `.meta .name`, `.member .m-name`, and `.avatar` force the
-Rubik-first family in both languages; `.meta .name` keeps weight 600. Inheriting Cairo in Arabic
-mode made the same username look lighter than it did in English mode. The appearance drawer shows
+Usernames follow the script stack too. `.meta .name`, `.member .m-name`, and `.avatar` list Cairo
+first with its Arabic-only range and Rubik next, so an English username resolves to Rubik and an
+Arabic name to Cairo; `.meta .name` keeps weight 600. The old language-family override made the
+same English username look lighter in Arabic mode (F-034, superseded by F-048/ADR-030). The appearance drawer shows
 twelve presets in four fixed columns (three full rows) and rebuilds the localized light/dark labels
 when the language changes; the expansion link reveals the rest, which is 28 entries with
 `forest-dark` appended last.

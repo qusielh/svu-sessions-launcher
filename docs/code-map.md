@@ -56,9 +56,9 @@ If you have limited time, read in this order:
 | `Assets/app.ico` | Application icon. |
 | `Assets/login/index.html`, `login.css`, `login.js` | The sign-in page. Fixed 980×660 layout, no scrolling, error state that fits, local-only assets. |
 | `Assets/studio/index.html`, `studio.css`, `studio.js` | The main studio: session list, filters, appearance panel, downloads table, launch door. The appearance drawer shows twelve presets in four fixed columns; the downloads drawer caches row nodes and skips an unchanged payload. |
-| `Assets/chat/index.html`, `app.css`, `app.js` | The in-session chat, roster, screen-share state, reconnecting state, and composer; language-driven direction, matched composer metrics, and a Rubik-first family for English usernames in both languages. |
+| `Assets/chat/index.html`, `app.css`, `app.js` | The in-session chat, roster, screen-share state, reconnecting state, and composer; language-driven direction, matched composer metrics, and script-based font resolution for English and Arabic usernames. |
 | `Assets/shared/window-resize.js` | Shared left/right/bottom edge and corner hit-testing that posts `resize` actions to the host. |
-| `Assets/Fonts/` | Cairo and Rubik families with their OFL licence files. Cairo is the Arabic-first stack; Rubik is the Latin display face. |
+| `Assets/Fonts/` | Cairo and Rubik families with their OFL licence files. Cairo is restricted to the Arabic Unicode ranges; Rubik is the Latin face. |
 
 The pages are plain HTML/CSS/JS with no build step and no external CDN. That keeps the release
 lean and means the UI works offline. Each page loads its CSS and JS with a `?v=` query string;

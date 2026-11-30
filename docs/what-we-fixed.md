@@ -42,7 +42,8 @@ were real and the fixes are in this build.
   lost their reading position. Arabic strings now get a trailing RLM at the localization boundary,
   and a source-literal guard covers strings outside the table.
 - **English usernames looked lighter in Arabic.** They inherited Cairo in Arabic mode. Usernames
-  now force the Rubik-first family at weight 600 in both languages.
+  now keep weight 600 and follow the script stack, so an English name uses Rubik and an Arabic name
+  uses Cairo.
 - **The theme drawer left a one-tile orphan row** and kept stale light/dark labels after a language
   switch. It now shows twelve presets in four fixed columns and rebuilds the labels live.
 
