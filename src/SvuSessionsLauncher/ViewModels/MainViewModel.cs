@@ -974,27 +974,13 @@ public sealed class MainViewModel : ObservableObject
             var programId = mode.UseProgramCourse ? SelectedProgram?.Id ?? 0 : 0;
             var courseId = mode.UseProgramCourse ? SelectedCourse?.Id ?? 0 : 0;
 
-            // "All programmes" with option 3 used to return the full schedule; keep
-            // it as-is but fall back to option 2 if the first attempt times out so
-            // the list never dead-ends on a slow server.
+            // Ask for exactly the schedule the selected mode promises. There is
+            // deliberately no fallback to another option: option 2 returns
+            // today's sessions, so rendering it after an option-3 timeout would
+            // present a handful of rows as the complete term schedule. A slow
+            // or interrupted load surfaces the normal error and Retry instead.
             int option = mode.Option;
-            IReadOnlyList<SessionInfo> sessions;
-            try
-            {
-                sessions = await _service.GetSessionsAsync(programId, courseId, option, cts.Token);
-            }
-            catch (WebDemoServiceException ex) when (mode.Option == 3 && programId == 0 &&
-                                                     !cts.IsCancellationRequested &&
-                                                     ex.InnerException is TaskCanceledException)
-            {
-                Log.Write($"Load sessions timeout for opt3 all-programmes; falling back to opt2: {ex}");
-                if (version != _sessionLoadVersion)
-                {
-                    return;
-                }
-
-                sessions = await _service.GetSessionsAsync(0, 0, 2, cts.Token);
-            }
+            var sessions = await _service.GetSessionsAsync(programId, courseId, option, cts.Token);
 
             if (version != _sessionLoadVersion)
             {
