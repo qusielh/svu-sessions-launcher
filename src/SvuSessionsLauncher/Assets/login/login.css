@@ -35,6 +35,9 @@
     src: url("../Fonts/Cairo-Regular.ttf") format("truetype");
     font-weight: 400;
     font-style: normal;
+    /* Arabic-only range: Latin skips Cairo and resolves to Rubik even though
+       Rubik also carries Arabic glyphs. The face follows the script. */
+    unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
     font-display: swap;
 }
 
@@ -43,6 +46,7 @@
     src: url("../Fonts/Cairo-SemiBold.ttf") format("truetype");
     font-weight: 600;
     font-style: normal;
+    unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
     font-display: swap;
 }
 
@@ -51,6 +55,7 @@
     src: url("../Fonts/Cairo-Bold.ttf") format("truetype");
     font-weight: 700;
     font-style: normal;
+    unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
     font-display: swap;
 }
 
@@ -72,7 +77,7 @@
     --hero-b: #0f766e;
     --hero-c: #0b5f59;
     --on-accent: #ffffff;
-    --font-body: "Rubik", "Segoe UI", Tahoma, Arial, sans-serif;
+    --font-body: "Cairo", "Rubik", "Segoe UI", Tahoma, Arial, sans-serif;
     --font-arabic: "Cairo", "Dubai", Tahoma, Arial, sans-serif;
     --shadow: 0 28px 80px -34px rgba(13, 21, 32, 0.48), 0 3px 10px rgba(13, 21, 32, 0.06);
 }
@@ -125,9 +130,10 @@ textarea {
     user-select: text;
 }
 
-html[lang="ar"] body {
-    font-family: var(--font-arabic);
-}
+/* The family follows the script, not the language mode. Cairo is listed first
+   but its @font-face range is Arabic-only, so Latin resolves to Rubik and the
+   same English data keeps the same face in both modes. The language buttons
+   keep their explicit family so each label reads in its own script. */
 
 body[data-ready="1"] {
     visibility: visible;

@@ -191,9 +191,10 @@
         // The preset expansion label is rendered imperatively, so force the
         // appearance panel through one more render when the language changes.
         appearanceSignature = "";
-        root.style.setProperty(
-            "--font-family",
-            (language.font || "Rubik") + ', "Cairo", Tahoma, sans-serif');
+        // The family is fixed in CSS: Cairo is listed first but restricted to
+        // Arabic, so Latin resolves to Rubik in both modes. Setting it from
+        // the language changed the face of the same English data (course
+        // names, dates) after a switch.
     }
 
     function renderUpdate() {

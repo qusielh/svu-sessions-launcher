@@ -11,6 +11,10 @@
   src: url("../Fonts/Cairo-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
+  /* Cairo is the Arabic face. The range keeps Latin on Rubik even though
+     Rubik also contains Arabic glyphs; without it, the first family would
+     render Latin too and the face would no longer follow the script. */
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
   font-display: swap;
 }
 
@@ -19,6 +23,7 @@
   src: url("../Fonts/Cairo-SemiBold.ttf") format("truetype");
   font-weight: 600;
   font-style: normal;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
   font-display: swap;
 }
 
@@ -27,6 +32,7 @@
   src: url("../Fonts/Cairo-Bold.ttf") format("truetype");
   font-weight: 700;
   font-style: normal;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
   font-display: swap;
 }
 
@@ -113,8 +119,12 @@ html, body {
   margin: 0;
 }
 
+/* The face follows the script, not the UI language. Cairo is listed first but
+   its @font-face range is Arabic-only, so Latin skips it and uses Rubik while
+   Arabic uses Cairo. Do not add a language-based family override: it changed
+   the face of the same string in the other mode. */
 body {
-  font-family: "Rubik", "Cairo", "Segoe UI", system-ui, -apple-system, Tahoma, Arial, sans-serif;
+  font-family: "Cairo", "Rubik", "Segoe UI", system-ui, -apple-system, Tahoma, Arial, sans-serif;
   font-size: 14.5px;
   color: var(--text);
   background:
@@ -123,12 +133,6 @@ body {
   overflow: hidden;
   text-rendering: optimizeLegibility;
   user-select: none;
-}
-
-/* Arabic uses Cairo first: Rubik has no Arabic glyphs, so the browser would
-   otherwise fall back per glyph and the weights would drift. */
-html[lang="ar"] body {
-  font-family: "Cairo", "Rubik", "Segoe UI", Tahoma, Arial, sans-serif;
 }
 
 /* Letter-spacing breaks Arabic cursive joining. These labels are tracked in
@@ -231,7 +235,7 @@ html.chat-preparing .app {
 }
 
 .mono-letter {
-  font-family: "Rubik", "Cairo", "Segoe UI", Arial, sans-serif;
+  font-family: "Cairo", "Rubik", "Segoe UI", Arial, sans-serif;
   font-size: 88px;
   font-weight: 800;
   filter: drop-shadow(0 0 18px color-mix(in srgb, var(--accent) 45%, transparent));
@@ -701,7 +705,7 @@ html.chat-preparing .app {
 }
 
 .tagline-line {
-  font-family: "Rubik", "Cairo", "Segoe UI", "Tahoma", "Arial", sans-serif;
+  font-family: "Cairo", "Rubik", "Segoe UI", "Tahoma", "Arial", sans-serif;
   font-size: 20px;
   line-height: 1.6;
   color: color-mix(in srgb, var(--text) 80%, var(--accent));
@@ -910,7 +914,7 @@ html.chat-preparing .app {
 .member .m-name {
   flex: 1 1 auto;
   min-width: 0;
-  font-family: "Rubik", "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+  font-family: "Cairo", "Rubik", "Segoe UI", Tahoma, Arial, sans-serif;
   font-size: 14px;
   white-space: nowrap;
   overflow: hidden;
@@ -1018,9 +1022,9 @@ html.chat-preparing .app {
 }
 
 /* The Leave button is the one destructive action in the session, so it reads
-   as a glass pill until hovered, then turns unmistakably red. Cairo is used
-   explicitly: it is the Arabic face and also reads well for the Latin label,
-   unlike the browser's default button font. */
+   as a glass pill until hovered, then turns unmistakably red. The same
+   script-based stack keeps the English label in Rubik and the Arabic label in
+   Cairo, unlike the browser's default button font. */
 .leave-btn {
   display: inline-flex;
   align-items: center;
@@ -1147,7 +1151,7 @@ html[dir="rtl"] .msg.out {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font-family: "Rubik", "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+  font-family: "Cairo", "Rubik", "Segoe UI", Tahoma, Arial, sans-serif;
   font-size: 13px;
   font-weight: 700;
   color: #fff;
@@ -1182,9 +1186,10 @@ html[dir="rtl"] .msg.out .bubble-wrap {
 
 .meta .name {
   /* Usernames are English data, so they keep the Latin face and weight in
-     both languages. Inheriting Cairo in Arabic mode made the same name look
-     lighter than it does in English mode. */
-  font-family: "Rubik", "Cairo", "Segoe UI", Tahoma, Arial, sans-serif;
+     both languages. The Cairo face is restricted to the Arabic range, so the
+     first family still resolves this name to Rubik; an Arabic name resolves
+     to Cairo without a mode switch. */
+  font-family: "Cairo", "Rubik", "Segoe UI", Tahoma, Arial, sans-serif;
   font-weight: 600;
 }
 

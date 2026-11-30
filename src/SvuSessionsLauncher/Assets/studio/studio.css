@@ -3,6 +3,9 @@
     src: url("../Fonts/Cairo-Regular.ttf") format("truetype");
     font-weight: 400;
     font-style: normal;
+    /* Arabic-only range: Latin skips Cairo and resolves to Rubik even though
+       Rubik also carries Arabic glyphs. The face follows the script. */
+    unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
     font-display: swap;
 }
 
@@ -11,6 +14,7 @@
     src: url("../Fonts/Cairo-SemiBold.ttf") format("truetype");
     font-weight: 600;
     font-style: normal;
+    unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
     font-display: swap;
 }
 
@@ -19,6 +23,7 @@
     src: url("../Fonts/Cairo-Bold.ttf") format("truetype");
     font-weight: 700;
     font-style: normal;
+    unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF, U+1EE00-1EEFF;
     font-display: swap;
 }
 
@@ -94,7 +99,7 @@
     --radius: 16px;
     --shadow-soft: 0 1px 2px rgba(13, 21, 32, 0.04), 0 12px 32px -24px rgba(13, 21, 32, 0.35);
     --shadow-lift: 0 2px 4px rgba(13, 21, 32, 0.05), 0 18px 32px -22px rgba(13, 21, 32, 0.32);
-    --font-family: "Rubik", "Cairo", "Segoe UI", "Dubai", Tahoma, sans-serif;
+    --font-family: "Cairo", "Rubik", "Segoe UI", "Dubai", Tahoma, sans-serif;
     --font-display: var(--font-family);
 }
 

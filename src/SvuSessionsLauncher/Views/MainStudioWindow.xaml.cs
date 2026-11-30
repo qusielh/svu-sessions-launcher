@@ -749,10 +749,7 @@ public partial class MainStudioWindow : Window
             language = new
             {
                 code = Loc.Instance.Language,
-                dir = Loc.Instance.IsRightToLeft ? "rtl" : "ltr",
-                font = string.Equals(Loc.Instance.Language, "ar", StringComparison.OrdinalIgnoreCase)
-                    ? "Cairo"
-                    : "Rubik"
+                dir = Loc.Instance.IsRightToLeft ? "rtl" : "ltr"
             },
             theme = BuildTheme(vm),
             appearance = BuildAppearance(vm),
