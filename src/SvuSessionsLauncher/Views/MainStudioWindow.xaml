@@ -11,11 +11,15 @@
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         ResizeMode="CanResize"
+        FlowDirection="LeftToRight"
         UseLayoutRounding="True"
         SnapsToDevicePixels="False"
         Background="{DynamicResource Brush.Background}"
         FontFamily="{DynamicResource Font.App}">
 
+    <!-- The native shell is deliberately LTR in every language. The studio page
+         inside the WebView owns the Arabic RTL layout; keeping the shell LTR
+         keeps the window buttons on the right, matching the chat and viewer. -->
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="34"
                             ResizeBorderThickness="6"

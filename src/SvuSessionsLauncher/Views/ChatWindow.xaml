@@ -81,8 +81,14 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- The caption is deliberately LTR in every language. The page owns
+             the session direction; mirroring only this bar moved the minimize,
+             maximize, and close buttons to the left in Arabic while the studio
+             and viewer kept them on the right. Keep the brand on the left and
+             the buttons on the right so the window controls never move. -->
         <Border x:Name="CaptionBar"
                 Grid.Row="0"
+                FlowDirection="LeftToRight"
                 Background="{DynamicResource Brush.ChatBackground}"
                 BorderBrush="{DynamicResource Brush.Border}"
                 BorderThickness="0,0,0,1">

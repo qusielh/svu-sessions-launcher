@@ -182,24 +182,21 @@ public partial class ChatWindow : Window
     }
 
     /// <summary>
-    /// Keeps the WPF caption in the app language. The page handles its own
-    /// direction; only the caption bar mirrors, so the WebView surface never
-    /// inherits a flipped layout.
+    /// Keeps the WPF caption text in the app language. The caption itself stays
+    /// left-to-right in both languages so the window buttons never change
+    /// sides; the page handles the session's own direction.
     /// </summary>
     private void ApplyLanguage()
     {
         var loc = Loc.Instance;
-        var rtl = loc.IsRightToLeft;
 
         Title = loc["chat.windowTitle"];
         ChromeTitle.Text = loc["chat.windowTitle"];
-        CaptionBar.FlowDirection = rtl ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
 
-        // Do not swap the margins for RTL. WPF mirrors margins together with
-        // the layout when FlowDirection is RightToLeft, so the 12px edge gap
-        // and the 8px icon/title gap stay on the reading-start side in both
-        // directions. Swapping them here double-flips the gaps and leaves the
-        // icon flush with the window edge and the title touching it.
+        // The caption's FlowDirection is fixed to LeftToRight in XAML, matching
+        // the studio and viewer. Do not set it from the language here: that
+        // mirrored the whole bar, moved the buttons to the left in Arabic, and
+        // made the same three buttons appear on different sides per window.
         MinimizeButton.ToolTip = loc["window.minimize"];
         MaximizeButton.ToolTip = loc[WindowState == WindowState.Maximized ? "window.restore" : "window.maximize"];
         CloseButton.ToolTip = loc["window.close"];
