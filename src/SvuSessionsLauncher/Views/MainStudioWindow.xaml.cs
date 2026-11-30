@@ -272,8 +272,8 @@ public partial class MainStudioWindow : Window
         Reveal();
         MessageBox.Show(
             this,
-            "The embedded browser (WebView2) could not start.\n\nInstall the Microsoft Edge WebView2 Runtime and try again.",
-            "SVU Sessions",
+            Loc.Instance["browser.failed"],
+            Loc.Instance["app.title"],
             MessageBoxButton.OK,
             MessageBoxImage.Error);
         Close();

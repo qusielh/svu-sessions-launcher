@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shell;
 using System.Windows.Threading;
 using SvuSessionsLauncher.Helpers;
+using SvuSessionsLauncher.Localization;
 using SvuSessionsLauncher.Services;
 
 namespace SvuSessionsLauncher.Views;
@@ -29,6 +30,7 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
     private bool _hasNoFrame = true;
     private bool _shown;
     private bool _audioMuted;
+    private bool _micMuted = true;
     private float _audioVolume = 1.0f; // 1.0 = 100%
     private bool _audioReady;
     private int _framePixelWidth;
@@ -86,6 +88,48 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
         }
 
         _audioReady = true;
+
+        // The viewer is a WPF surface, so language changes while a share is open
+        // must refresh its own chrome rather than wait for a reopen.
+        ApplyLanguage();
+        Loc.LanguageChanged += OnLanguageChanged;
+    }
+
+    /// <summary>
+    /// Re-reads every viewer string from <see cref="Loc"/> in the active
+    /// language. The caption stays left-to-right so the window buttons keep
+    /// their side in Arabic; only the text and tooltips change.
+    /// </summary>
+    private void ApplyLanguage()
+    {
+        var loc = Loc.Instance;
+
+        Title = loc["viewer.windowTitle"];
+        ViewerTitleText.Text = loc["viewer.windowTitle"];
+        WaitingText.Text = loc["viewer.waiting"];
+
+        ScaleResetButton.Content = loc["viewer.reset"];
+        ScaleResetButton.ToolTip = loc["viewer.resetTip"];
+        ScaleDoubleButton.ToolTip = loc["viewer.doubleTip"];
+        ScaleTripleButton.ToolTip = loc["viewer.tripleTip"];
+        ScaleMaxButton.Content = loc["viewer.max"];
+        ScaleMaxButton.ToolTip = loc["viewer.maxTip"];
+        AudioMuteToggle.ToolTip = loc["viewer.audioTip"];
+
+        MinButton.ToolTip = loc["window.minimize"];
+        ApplyMaximizedVisualState(WindowState == WindowState.Maximized);
+        UpdateMicTooltip();
+    }
+
+    private void OnLanguageChanged()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.Invoke(ApplyLanguage);
+            return;
+        }
+
+        ApplyLanguage();
     }
 
     public bool HasNoFrame
@@ -268,10 +312,12 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// Applies a scale preset. A preset that fits the work area resizes the
-    /// window; a larger one keeps the window at the largest comfortable size and
-    /// zooms the image inside it, with scrollbars for panning. This keeps 2x/3x
-    /// useful even when the shared frame is already close to screen size.
+    /// Applies a scale preset. Reset (1x) always fits the whole broadcast inside
+    /// the work area at 1x or the largest scale the screen allows, with no
+    /// scrollbars. 2x/3x keep the window at the largest comfortable size and
+    /// zoom the image inside it, with scrollbars only then for panning. This
+    /// keeps those presets useful even when the shared frame is already close
+    /// to screen size.
     /// </summary>
     private void ApplyScale(double requestedScale)
     {
@@ -296,27 +342,30 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
         var dpi = VisualTreeHelper.GetDpi(this);
         var imageWidth = _framePixelWidth / (dpi.DpiScaleX <= 0 ? 1.0 : dpi.DpiScaleX);
         var imageHeight = _framePixelHeight / (dpi.DpiScaleY <= 0 ? 1.0 : dpi.DpiScaleY);
-        var root = (FrameworkElement)Content;
-
-        // Outer size minus the client grid == the window chrome (border/shadow).
-        var chromeWidth = Math.Max(0, ActualWidth - root.ActualWidth);
-        var chromeHeight = Math.Max(0, ActualHeight - root.ActualHeight);
+        var (chromeWidth, chromeHeight) = MeasureChrome();
 
         var fits = double.IsPositiveInfinity(requestedScale) || requestedScale <= maxScale + 0.001;
         var windowScale = fits
             ? (double.IsPositiveInfinity(requestedScale) ? maxScale : Math.Max(0.1, requestedScale))
             : maxScale;
-        var zoom = fits ? 1.0 : Math.Max(1.0, requestedScale);
+
+        // Reset means "show the whole broadcast", not "force native pixels".
+        // When the frame is larger than the screen, 1x therefore scales the
+        // window down to the fit limit and lets the viewport fill it, instead
+        // of opening a native-size image inside a smaller window and adding a
+        // scrollbar on each axis.
+        var fitToWindow = fits || requestedScale <= 1.0 + 0.001;
+        var zoom = fitToWindow ? 1.0 : Math.Max(1.0, requestedScale);
 
         _requestedScale = requestedScale;
         _scale = Math.Max(0.1, windowScale);
         _zoom = zoom;
-        _fitToWindow = fits;
+        _fitToWindow = fitToWindow;
 
-        ViewportScroll.HorizontalScrollBarVisibility = fits
+        ViewportScroll.HorizontalScrollBarVisibility = fitToWindow
             ? ScrollBarVisibility.Disabled
             : ScrollBarVisibility.Auto;
-        ViewportScroll.VerticalScrollBarVisibility = fits
+        ViewportScroll.VerticalScrollBarVisibility = fitToWindow
             ? ScrollBarVisibility.Disabled
             : ScrollBarVisibility.Auto;
 
@@ -333,6 +382,43 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
 
         UpdateViewportLayout();
         UpdateScaleAvailability();
+    }
+
+    /// <summary>
+    /// Outer size minus the client grid. Both sides must be measured before the
+    /// difference means anything: on the first Loaded callback the window can
+    /// already have its provisional width while the content grid is still 0,
+    /// which made the whole window look like chrome and collapsed the fit scale.
+    /// </summary>
+    private (double Width, double Height) MeasureChrome()
+    {
+        if (Content is not FrameworkElement root)
+        {
+            return (0, 0);
+        }
+
+        return ComputeChrome(ActualWidth, ActualHeight, root.ActualWidth, root.ActualHeight);
+    }
+
+    /// <summary>
+    /// Chrome arithmetic, separate from the WPF read so the unmeasured case is
+    /// testable. A zero content size means layout has not happened yet; treating
+    /// the whole provisional window as chrome collapsed the fit scale.
+    /// </summary>
+    private static (double Width, double Height) ComputeChrome(
+        double windowWidth,
+        double windowHeight,
+        double contentWidth,
+        double contentHeight)
+    {
+        if (windowWidth <= 0 || windowHeight <= 0 || contentWidth <= 0 || contentHeight <= 0)
+        {
+            return (0, 0);
+        }
+
+        return (
+            Math.Max(0, windowWidth - contentWidth),
+            Math.Max(0, windowHeight - contentHeight));
     }
 
     /// <summary>
@@ -411,7 +497,7 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
 
     private double GetMaxScale()
     {
-        if (_framePixelWidth <= 0 || _framePixelHeight <= 0 || Content is not FrameworkElement root)
+        if (_framePixelWidth <= 0 || _framePixelHeight <= 0 || Content is not FrameworkElement)
         {
             return 0;
         }
@@ -420,9 +506,7 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
         var imageWidth = _framePixelWidth / (dpi.DpiScaleX <= 0 ? 1.0 : dpi.DpiScaleX);
         var imageHeight = _framePixelHeight / (dpi.DpiScaleY <= 0 ? 1.0 : dpi.DpiScaleY);
 
-        var chromeWidth = Math.Max(0, ActualWidth - root.ActualWidth);
-        var chromeHeight = Math.Max(0, ActualHeight - root.ActualHeight);
-
+        var (chromeWidth, chromeHeight) = MeasureChrome();
         var work = SystemParameters.WorkArea;
         var maxScale = Math.Min(
             (work.Width * 0.9 - chromeWidth) / imageWidth,
@@ -504,10 +588,15 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
     private void ApplyMicMute()
     {
         // Our own capture state: no transmit path exists yet, so it is always off.
-        var muted = true;
-        MicIcon.Data = (Geometry)FindResource(muted ? "ViewIcon.MicOff" : "ViewIcon.Mic");
-        MicIcon.Stroke = (Brush)FindResource(muted ? "Brush.Muted" : "Brush.Danger");
-        MicIcon.ToolTip = muted ? "Microphone is muted" : "Warning: microphone is live";
+        _micMuted = true;
+        MicIcon.Data = (Geometry)FindResource(_micMuted ? "ViewIcon.MicOff" : "ViewIcon.Mic");
+        MicIcon.Stroke = (Brush)FindResource(_micMuted ? "Brush.Muted" : "Brush.Danger");
+        UpdateMicTooltip();
+    }
+
+    private void UpdateMicTooltip()
+    {
+        MicIcon.ToolTip = Loc.Instance[_micMuted ? "viewer.micMuted" : "viewer.micLive"];
     }
 
     private void MinButton_Click(object sender, RoutedEventArgs e) => WindowAnimator.Minimize(this);
@@ -624,7 +713,7 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
         }
 
         MaxIcon.Data = (Geometry)FindResource(maximized ? "ViewIcon.Restore" : "ViewIcon.Max");
-        MaxButton.ToolTip = maximized ? "Restore" : "Maximise";
+        MaxButton.ToolTip = Loc.Instance[maximized ? "window.restore" : "window.maximize"];
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -643,6 +732,7 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
 
         _disposed = true;
         _micGuard.Stop();
+        Loc.LanguageChanged -= OnLanguageChanged;
 
         if (_bridge != null)
         {

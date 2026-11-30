@@ -141,6 +141,20 @@ public sealed class Loc : INotifyPropertyChanged
             ["window.restore"] = "Restore",
             ["window.close"] = "Close",
 
+            ["browser.failed"] = "The embedded browser (WebView2) could not start.\n\nInstall the Microsoft Edge WebView2 Runtime and try again.",
+
+            ["viewer.windowTitle"] = "Session Viewer",
+            ["viewer.reset"] = "Reset",
+            ["viewer.resetTip"] = "Fit the whole broadcast",
+            ["viewer.doubleTip"] = "Double size",
+            ["viewer.tripleTip"] = "Triple size",
+            ["viewer.max"] = "Max",
+            ["viewer.maxTip"] = "Largest size that still fits the screen",
+            ["viewer.audioTip"] = "Mute or unmute the shared session audio",
+            ["viewer.micMuted"] = "Microphone is muted",
+            ["viewer.micLive"] = "Warning: microphone is live",
+            ["viewer.waiting"] = "Waiting for screen share\u2026",
+
             ["chat.windowTitle"] = "SVU Session",
             ["chat.roomTitle"] = "Session Chat",
             ["chat.connecting"] = "Connecting\u2026",
@@ -340,6 +354,20 @@ public sealed class Loc : INotifyPropertyChanged
             ["window.maximize"] = "تكبير",
             ["window.restore"] = "استعادة",
             ["window.close"] = "إغلاق",
+
+            ["browser.failed"] = "تعذّر تشغيل المتصفح المدمج (WebView2).\n\nثبّت Microsoft Edge WebView2 Runtime وحاول مرة أخرى.",
+
+            ["viewer.windowTitle"] = "عارض الجلسة",
+            ["viewer.reset"] = "إعادة الضبط",
+            ["viewer.resetTip"] = "ملاءمة البث كاملًا داخل النافذة",
+            ["viewer.doubleTip"] = "ضعف الحجم",
+            ["viewer.tripleTip"] = "ثلاثة أضعاف الحجم",
+            ["viewer.max"] = "الأقصى",
+            ["viewer.maxTip"] = "أكبر حجم يناسب الشاشة",
+            ["viewer.audioTip"] = "كتم صوت الجلسة أو إلغاء كتمه",
+            ["viewer.micMuted"] = "الميكروفون مكتوم",
+            ["viewer.micLive"] = "تحذير: الميكروفون يعمل",
+            ["viewer.waiting"] = "بانتظار مشاركة الشاشة…",
 
             ["chat.windowTitle"] = "جلسة SVU",
             ["chat.roomTitle"] = "دردشة الجلسة",

@@ -275,7 +275,7 @@
                     <Image Width="16" Height="16"
                            Source="pack://application:,,,/Assets/app.ico"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <TextBlock Text="Session Viewer"
+                    <TextBlock x:Name="ViewerTitleText" Text="Session Viewer"
                                Margin="8,0,0,0"
                                FontSize="12.5" FontWeight="SemiBold"
                                VerticalAlignment="Center"
@@ -380,7 +380,7 @@
             </ScrollViewer>
             <Border Background="Black"
                     Visibility="{Binding HasNoFrame, Converter={StaticResource BoolToVis}, FallbackValue=Visible}">
-                <TextBlock Text="Waiting for screen share..."
+                <TextBlock x:Name="WaitingText" Text="Waiting for screen share..."
                            Foreground="#8FA8B0"
                            FontSize="16"
                            HorizontalAlignment="Center"
