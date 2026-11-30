@@ -16,7 +16,7 @@ public sealed class LoginViewModel : ObservableObject
     private bool _savePassword;
     private bool _isBusy;
     private bool _showPassword;
-    private string? _errorMessage;
+    private string? _errorKey;
 
     public LoginViewModel(
         IWebDemoService service,
@@ -185,26 +185,33 @@ public sealed class LoginViewModel : ObservableObject
 
     public bool IsNotBusy => !IsBusy;
 
-    public string? ErrorMessage
-    {
-        get => _errorMessage;
-        private set
-        {
-            if (SetProperty(ref _errorMessage, value))
-            {
-                OnPropertyChanged(nameof(HasError));
-            }
-        }
-    }
+    /// <summary>
+    /// The sign-in error, resolved from its key on every read. Storing the key
+    /// instead of the rendered sentence is what lets a language switch while
+    /// the page is open re-post the same error in the new language.
+    /// </summary>
+    public string? ErrorMessage => _errorKey is null ? null : Loc.Instance[_errorKey];
 
-    public bool HasError => !string.IsNullOrEmpty(ErrorMessage);
+    public bool HasError => _errorKey is not null;
+
+    private void SetError(string? key)
+    {
+        if (string.Equals(_errorKey, key, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _errorKey = key;
+        OnPropertyChanged(nameof(ErrorMessage));
+        OnPropertyChanged(nameof(HasError));
+    }
 
     public bool CanSignIn =>
         !IsBusy && !string.IsNullOrWhiteSpace(Username) && !string.IsNullOrWhiteSpace(Password);
 
     private async Task SignInAsync()
     {
-        ErrorMessage = null;
+        SetError(null);
         IsBusy = true;
         SignInStarted?.Invoke(this, EventArgs.Empty);
         try
@@ -220,14 +227,14 @@ public sealed class LoginViewModel : ObservableObject
             var result = await _service.CheckUserPasswordAsync(user, Password);
             if (!result.Success)
             {
-                ErrorMessage = Loc.Instance[result.Message ?? "login.error.invalid"];
+                SetError(result.Message ?? "login.error.invalid");
                 SignInFailed?.Invoke(this, EventArgs.Empty);
                 return;
             }
 
             if (await _service.IsUserTrainerAsync() != 0)
             {
-                ErrorMessage = Loc.Instance["login.error.tutorBlocked"];
+                SetError("login.error.tutorBlocked");
                 TutorBlocked?.Invoke(this, EventArgs.Empty);
                 SignInFailed?.Invoke(this, EventArgs.Empty);
                 return;
@@ -255,15 +262,15 @@ public sealed class LoginViewModel : ObservableObject
             // Anything else is a transport/HTTP/SOAP fault: keep the UI copy
             // friendly and leave the raw reply in the log for bug reports.
             Log.Write($"WebDemo service error during sign-in: {ex}");
-            ErrorMessage = ex.Message is "login.error.network" or "login.error.invalid" or "login.error.tutorBlocked"
-                ? Loc.Instance[ex.Message]
-                : Loc.Instance["service.error"];
+            SetError(ex.Message is "login.error.network" or "login.error.invalid" or "login.error.tutorBlocked"
+                ? ex.Message
+                : "service.error");
             SignInFailed?.Invoke(this, EventArgs.Empty);
         }
         catch (Exception ex)
         {
             Log.Write($"Sign-in transport failure: {ex}");
-            ErrorMessage = Loc.Instance["login.error.network"];
+            SetError("login.error.network");
             SignInFailed?.Invoke(this, EventArgs.Empty);
         }
         finally
