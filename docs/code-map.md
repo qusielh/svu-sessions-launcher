@@ -72,7 +72,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | `WindowAnimator.cs` | The only entry point for minimize, maximize, restore, open, and close transitions. Applies state once, then dissolves the frozen frame. |
 | `WindowSnapshot.cs` | Captures the window's pixels for the frozen frame. |
 | `LayeredOverlay.cs` | A click-through layered window that presents snapshot frames at a constant opacity. |
-| `WindowResizer.cs` | Edge and corner resize hit-testing and drag loop for borderless windows. |
+| `WindowResizer.cs` | Edge and corner resize hit-testing and drag loop for borderless windows; never starts the loop unless the primary button is down, and a release watchdog cancels a lost button-up. |
 | `WindowSizing.cs` | Clamps a window's design size to the primary work area, never below its minimum, before the reveal target is computed. |
 | `WindowActivation.cs` | Restores foreground/taskbar behaviour after minimize and restore. |
 
@@ -126,7 +126,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | --- | --- |
 | `MainViewModel.cs` | Studio state: filters, modes, session list, selection, launch, appearance, diagnostics, status text. |
 | `LoginViewModel.cs` | Sign-in fields, busy/error state, auto sign-in, credential persistence. |
-| `DownloadsViewModel.cs` | Downloads window: lazily constructed WebForms client on the thread pool, single-class sequential and three-worker all-classes availability, the `AvailabilityCache` lookup and complete-pass save, the fixed header layout, filter persistence and validated restore, row selection, queue, progress, cancellation, file naming. |
+| `DownloadsViewModel.cs` | Downloads window: lazily constructed WebForms client on the thread pool, single-class sequential and three-worker all-classes availability, a prepared client reused for ten minutes on the same chain, eager/lazy helpers, row stealing by cache key, the `AvailabilityCache` lookup and complete-pass save, the fixed header layout, filter persistence and validated restore, row selection, queue, progress, cancellation, file naming. |
 | `ObservableObject.cs` | Minimal `INotifyPropertyChanged` base. |
 | `RelayCommand.cs` | Synchronous and asynchronous `ICommand` with can-execute refresh. |
 
@@ -136,7 +136,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | --- | --- |
 | `LoginWindow.xaml` / `.xaml.cs` | Fixed sign-in window; hosts the login page; posts state and receives input. |
 | `MainStudioWindow.xaml` / `.xaml.cs` | Studio window; WebView bridge, resize grips, downloads state, background downloads-projection warm-up, theme/language pushes, update banner projection, navigation guard. |
-| `ChatWindow.xaml` / `.xaml.cs` | Session window; prewarm/reveal, chat/voice/leave actions, connection event relay, language push, flow-relative caption margins, external-link guard. |
+| `ChatWindow.xaml` / `.xaml.cs` | Session window; prewarm/reveal, chat/voice/leave actions, connection event relay, language push, a caption forced LTR with flow-relative margins, external-link guard. |
 | `ViewerWindow.xaml` / `.xaml.cs` | Screen-share viewer; BGRA frame copy, Reset/2x/3x/Max presets, independent lifetime. |
 
 ## `src/SvuVoiceHelper` — 32-bit audio helper

@@ -196,25 +196,32 @@ The pass is deliberately invisible: the drawer shows only its normal loading spi
 ordinary list loading.
 
 A single class is checked sequentially because one WebForms client owns one view state. The
-all-classes path uses three independent `SvuDownloadClient` sessions (`AvailabilityWorkers = 3`):
-each opens the page and replays the already-chosen term, programme, course, and tutor once, then
-takes whole classes from a shared `Interlocked` queue and finishes that class's grid and row
-selections before taking the next. Results are stored by class index and merged in class order,
-not completion order, so the list does not jump while workers finish. The first failure fails the
-whole pass instead of showing a partial list that looks like "no recordings"; Retry repeats it,
-cancellation reaches every worker, and the final collection update stays on the UI thread. The
-burst is bounded at three concurrent class requests. Changing a filter cancels the pass and reuses
-the normal error/Retry path if a postback fails. The absolute links from that pass are kept on the
-row and used directly, so starting a download does not post back again and cannot race the form
-state.
+all-classes path uses at most three `SvuDownloadClient` sessions (`AvailabilityWorkers = 3`).
+Worker 0 drives one prepared client owned by the view model; it replays the already-chosen term,
+programme, course, and tutor only when there is no fresh client for the same chain. The prepared
+client is reused for complete passes within ten minutes, behind a semaphore, and is discarded
+after a failure or a cancellation. Helpers open their own client only when the work pays for the
+replay: eagerly on a cold pass with three or more classes, eagerly at ten or more classes, and
+otherwise when six uncached rows have been discovered. A finished pass cancels a helper that is
+still replaying its cascade. Class discovery is claimed once; any worker may then steal an
+individual row. A stolen row is mapped by `SvuSession.CacheKey` in the worker's latest grid, never
+by an index another client saw. Results are stored per class and merged in class order, then
+archive order, not completion order, so the list does not jump while workers finish. The first
+failure fails the whole pass instead of showing a partial list that looks like "no recordings";
+Retry repeats it with a fresh client, cancellation reaches every worker, and the final collection
+update stays on the UI thread. The burst is bounded at three concurrent class requests. The
+absolute links from that pass are kept on the row and used directly, so starting a download does
+not post back again and cannot race the form state.
 
 `AvailabilityCache` adds a persistent layer above that pass. It stores the last answer per session
 in `%LOCALAPPDATA%\SVU Sessions Launcher\availability.json`, keyed by the filter fields plus class
 order and date (U+001F separator), never by row index. A positive answer lasts 12 hours and a
 negative answer 15 minutes; a corrupt file is a cold cache. Only a complete pass is written, so a
-failure or cancellation cannot leave a partial set that looks complete. The class grids and the
-cascade still run on every pass, so a newly scheduled session is discovered; the cache only skips
-the per-row postback. A cached link that the archive has purged fails through the normal 404 path.
+failure or cancellation cannot leave a partial set that looks complete. The class grids still run
+on every pass, so a newly scheduled session is discovered; the cache skips the per-row postback.
+A cached link that the archive has purged fails through the normal 404 path. The prepared client
+is a convenience with a ten-minute guard, not a claim that the archive's own session lasts that
+long; the expiry is unmeasured, which is why the window is short and a failure discards it.
 
 The first Downloads click used to pay four costs on the UI thread: client construction (42-61 ms),
 the first JSON projection (50-55 ms), per-row document queries (74-108 ms for 450 rows), and
@@ -331,7 +338,12 @@ and dissolves the frozen frame out. Nothing animates geometry, so WebView2 resiz
 per command and the content never reflows mid-transition. The full rationale, timings, and
 fallback paths are in [window-transitions.md](window-transitions.md).
 
-`WindowResizer` provides edge and corner hit-testing for the borderless windows.
+`WindowResizer` provides edge and corner hit-testing for the borderless windows. The page grip
+message is asynchronous, so the host starts the native loop only while the physical primary
+button is still down and a background watchdog posts `WM_CANCELMODE` if the release is lost
+between the check and the loop's mouse capture. A click therefore does nothing; only a held drag
+resizes. The caption bars of the studio and viewer, and the chat caption, are forced LTR so the
+minimize, maximize, and close controls stay on the right in Arabic as well as English.
 
 `WindowSizing` keeps each window's design size inside the primary work area. WPF sizes windows in
 device-independent units, so a 980x660 window needs 1960x1320 physical pixels at 200%; the helper
