@@ -47,7 +47,7 @@ If you have limited time, read in this order:
 | `AssemblyInfo.cs` | WPF theme/resource metadata. |
 | `app.manifest` | DPI awareness, supported OS versions, and per-monitor behaviour. |
 | `Themes/Theme.xaml` | Shared WPF brushes, styles, and control templates. |
-| `Theming/ThemeManager.cs` | Parses theme/accent/header/ink settings, builds palettes, applies fonts, and broadcasts changes. |
+| `Theming/ThemeManager.cs` | Parses theme/accent/header/ink settings, builds palettes, applies fonts, broadcasts changes, and holds the 28 whole-look presets (twelve visible in four columns, `forest-dark` appended last). |
 
 ### `Assets/` — the web UI
 
@@ -92,7 +92,7 @@ install can keep serving the previous copy from the WebView2 cache.
 
 | Path | Purpose |
 | --- | --- |
-| `Localization/Loc.cs` | English and Arabic string tables, formatting, language detection, `Subset`, `LanguageChanged`, the terminal-neutral Unicode predicate `IsTerminalNeutral`, and the Arabic RLM normalizer. |
+| `Localization/Loc.cs` | English and Arabic string tables, formatting, language detection, `Subset`, `LanguageChanged`, the terminal-neutral Unicode predicate `IsTerminalNeutral`, the Arabic RLM normalizer, the `FileCount` plural rules, and the `viewer.*` and `browser.failed` keys. |
 | `Localization/ChatLanguagePayload.cs` | Serializes the one `language` message (code, direction, and the `chat.*` table) that the chat window posts. |
 | `Models/SvuModels.cs` | Immutable records for programmes, courses, sessions, auth results, launch requests, and downloads. |
 
@@ -125,8 +125,8 @@ install can keep serving the previous copy from the WebView2 cache.
 | Path | Purpose |
 | --- | --- |
 | `MainViewModel.cs` | Studio state: filters, modes, session list, selection, launch, appearance, diagnostics, status text. |
-| `LoginViewModel.cs` | Sign-in fields, busy/error state, auto sign-in, credential persistence. |
-| `DownloadsViewModel.cs` | Downloads window: lazily constructed WebForms client on the thread pool, single-class sequential and three-worker all-classes availability, a prepared client reused for ten minutes on the same chain, eager/lazy helpers, row stealing by cache key, the `AvailabilityCache` lookup and complete-pass save, the fixed header layout, filter persistence and validated restore, row selection, queue, progress, cancellation, file naming. |
+| `LoginViewModel.cs` | Sign-in fields, busy state, key-backed `ErrorMessage`/`HasError`, auto sign-in, credential persistence. |
+| `DownloadsViewModel.cs` | Downloads window: lazily constructed WebForms client on the thread pool, single-class sequential and three-worker all-classes availability, a prepared client reused for ten minutes on the same chain, eager/lazy helpers, row stealing by cache key, the `AvailabilityCache` lookup and complete-pass save, the fixed header layout, filter persistence and validated restore, row selection, queue, progress, cancellation, file naming, and key-backed row notes, status, errors, and finished summary with a language-change walk. |
 | `ObservableObject.cs` | Minimal `INotifyPropertyChanged` base. |
 | `RelayCommand.cs` | Synchronous and asynchronous `ICommand` with can-execute refresh. |
 
@@ -137,7 +137,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | `LoginWindow.xaml` / `.xaml.cs` | Fixed sign-in window; hosts the login page; posts state and receives input. |
 | `MainStudioWindow.xaml` / `.xaml.cs` | Studio window; WebView bridge, resize grips, downloads state, background downloads-projection warm-up, theme/language pushes, update banner projection, navigation guard. |
 | `ChatWindow.xaml` / `.xaml.cs` | Session window; prewarm/reveal, chat/voice/leave actions, connection event relay, language push, a caption forced LTR with flow-relative margins, external-link guard. |
-| `ViewerWindow.xaml` / `.xaml.cs` | Screen-share viewer; BGRA frame copy, Reset/2x/3x/Max presets, independent lifetime. |
+| `ViewerWindow.xaml` / `.xaml.cs` | Screen-share viewer; BGRA frame copy, Reset/Max fit-to-broadcast with no scrollbars, 2x/3x panning, measured chrome, localized chrome that follows `LanguageChanged` without reopening, independent lifetime. |
 
 ## `src/SvuVoiceHelper` — 32-bit audio helper
 

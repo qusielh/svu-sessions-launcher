@@ -99,7 +99,14 @@ to prewarm at dispatcher idle. Closing the studio closes the chat, so the app ne
 orphaned session behind.
 
 The viewer is independent: it appears when the first screen-share frame arrives, hides when
-sharing stops, and reappears when a new share starts. Closing it does not end the session.
+sharing stops, and reappears when a new share starts. Closing it does not end the session. Reset
+and Max mean "fit the whole broadcast inside the work area" and disable both scrollbars, even
+when the frame is larger than the screen; 2x and 3x keep the window inside the work area and pan a
+larger image instead. The fit size subtracts measured chrome only: `MeasureChrome` returns zero
+until both the window and the content grid are measured, because an unmeasured grid makes the
+whole window look like chrome. The viewer chrome strings resolve through `Loc` and refresh on
+`Loc.LanguageChanged` without reopening a live share; the caption stays LTR so the window controls
+keep their side.
 
 ## UI surfaces and the bridge
 
@@ -138,7 +145,21 @@ Usernames are English data, so `.meta .name`, `.member .m-name`, and `.avatar` f
 Rubik-first family in both languages; `.meta .name` keeps weight 600. Inheriting Cairo in Arabic
 mode made the same username look lighter than it did in English mode. The appearance drawer shows
 twelve presets in four fixed columns (three full rows) and rebuilds the localized light/dark labels
-when the language changes; the expansion link reveals the rest.
+when the language changes; the expansion link reveals the rest, which is 28 entries with
+`forest-dark` appended last.
+
+The chat bubble alignment uses one RTL rule for both variants. `.msg.out .bubble-wrap` must not
+declare its own cross-axis alignment: it outranks `html[dir="rtl"] .bubble-wrap`, and the self
+bubble then sits away from its avatar while incoming bubbles stay against theirs. The RTL selector
+covers `.bubble-wrap` and `.msg.out .bubble-wrap` together.
+
+User-visible text that survives its producing action is state, not a rendering: a status, error,
+summary, row note, window title, caption, tooltip, or update sentence is stored as a localization
+key plus arguments and resolved on read, or re-raised on `Loc.LanguageChanged`. The surface raises
+the message and its `Has*`/`Show*` flag together, and clearing the text clears the key. Literal
+data (paths, usernames, course codes, dates, filenames) stays byte-identical. `LoginViewModel` and
+`DownloadRow` are the reference implementations; `DownloadsViewModel.OnLanguageChanged` walks the
+live rows because a row outlives the page that rendered it.
 
 ## Services
 
@@ -238,7 +259,10 @@ folder keeps the archive's own file names, with a collision suffix; empty course
 session parts fall back to `Sessions`/`Session`. Progress is aggregated across the bundle, and one
 failed file does not discard the others: the row reports the saved count and the first failure.
 The file count appears in the status column before download, including the Arabic dual and plural
-forms.
+forms. Row notes, the finished summary, and the drawer error and status are key-backed: a literal
+path or engine message stays literal, while a produced sentence keeps its key and arguments and
+re-resolves after a language switch. The summary key is cleared when the summary is cleared, so a
+stale sentence cannot return.
 
 ### Logging
 
