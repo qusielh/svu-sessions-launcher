@@ -43,7 +43,7 @@ If you have limited time, read in this order:
 | Path | Purpose |
 | --- | --- |
 | `SvuSessionsLauncher.csproj` | Target framework, version, icon, manifest, asset copy rules, package references. |
-| `App.xaml` / `App.xaml.cs` | Application resources and the composition root: services, theme, login loop, session wiring. |
+| `App.xaml` / `App.xaml.cs` | Application resources and the composition root: services, theme, login loop, session wiring, and the first startup log line naming the running build. |
 | `AssemblyInfo.cs` | WPF theme/resource metadata. |
 | `app.manifest` | DPI awareness, supported OS versions, and per-monitor behaviour. |
 | `Themes/Theme.xaml` | Shared WPF brushes, styles, and control templates. |
@@ -81,7 +81,7 @@ install can keep serving the previous copy from the WebView2 cache.
 
 | Path | Purpose |
 | --- | --- |
-| `LinkConnection.cs` | TCP transport, route negotiation, receive thread, `MessageReceived` / `Failed` events. |
+| `LinkConnection.cs` | TCP transport, route negotiation, receive thread, `MessageReceived` / `Failed` events, and route/timeout diagnostics that separate a handshake failure from the steady-state infinite read. |
 | `VendorHandshake.cs` | The vendor's fixed "SSL" preamble. Not TLS. |
 | `Message.cs` | One 16-byte-header wire frame, flags, compression, and obfuscation helpers. |
 | `Messages.cs` | Builders and parsers for join, heartbeat, roster, chat, voice, and viewport frames. Field order is protocol-critical. |
@@ -106,6 +106,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | `AppSettings.cs` | Non-secret persisted preferences. Never stores a password. |
 | `CredentialStore.cs` | `ICredentialStore` and the DPAPI current-user implementation. |
 | `Log.cs` | Sanitized, rotating file logger. Strips URL queries and fragments, masks password-shaped values, masks registered account/password values, and removes legacy engine artifacts at startup. |
+| `BuildIdentity.cs` | One startup line naming the informational version and source revision, file version, process id, architecture, installed/portable flavour, runtime, OS, and executable path; the path substitutes `%USERPROFILE%`/`%USERNAME%`. |
 | `DisplayOptions.cs` | Process-wide display preferences (currently 12/24-hour clock) with a change event. |
 | `IWebDemoService.cs` | The WebDemo contract and `WebDemoServiceException`. |
 | `SoapWebDemoService.cs` | Live RPC/encoded SOAP 1.1 client; diagnostics-only raw reply dumps. |
@@ -116,9 +117,9 @@ install can keep serving the previous copy from the WebView2 cache.
 | `ISessionConnection.cs` | The narrow session surface the chat/viewer depend on, plus `ViewportFrame`. |
 | `ISessionLauncher.cs` | Session-opening contract and `SessionLaunchException`. |
 | `LinktivitySessionLauncher.cs` | Host derivation, port 443, retry wrapper construction. |
-| `LinktivitySessionConnection.cs` | Adapts engine events to the chat page's JSON; owns voice playback. |
-| `RetryingSessionConnection.cs` | Silent join retries, per-attempt timeout, synthetic `retrying` / `joinFailed` events. |
-| `VoicePlayback.cs` | Launches and feeds the x86 helper; mute and volume commands on a separate pipe. |
+| `LinktivitySessionConnection.cs` | Adapts engine events to the chat page's JSON; owns voice playback. Counts voice frames and bytes per connection, logs the first frame with the helper PID, and logs a dispose summary with first/last frame time. |
+| `RetryingSessionConnection.cs` | Silent join retries, per-attempt timeout, synthetic `retrying` / `joinFailed` events, and attempt-boundary logs with elapsed time, exit code, offline/live state, and retry budget. |
+| `VoicePlayback.cs` | Launches and feeds the x86 helper; mute and volume commands on a separate pipe. Logs helper exit, queue overflow, and blocked writes without logging frame payloads. |
 | `SvuDownloadClient.cs` | WebForms scraping for the recordings page: cookies, hidden fields, cascade posts, row parsing, multi-file link extraction, Range-resume downloads, and an internal base-URL constructor for tests. |
 | `AvailabilityCache.cs` | Persistent per-session availability answers in `availability.json`: U+001F key over the filter fields plus class order and date, 12 h positive / 15 min negative TTL, 4,000-entry cap, atomic write, and a cold cache for a corrupt or wrong-schema file. |
 | `RangeObservableCollection.cs` | `ObservableCollection` with an efficient range add. |

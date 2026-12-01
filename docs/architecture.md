@@ -301,7 +301,11 @@ strings and fragments are stripped, password-shaped assignments and XML password
 masked, and values registered with `Log.RegisterSensitive` (the account and password, registered
 before the service call) are replaced exactly. The log is a support tool, not an audit trail, and
 it is capped at 1 MB with one previous file. Startup also deletes the retired Java engine's
-`session-debug.log` and any app log carrying its `engine: 4:` marker.
+`session-debug.log` and any app log carrying its `engine: 4:` marker. `BuildIdentity` then writes
+one `build:` line naming the version, source revision, file version, process id, architecture,
+install flavour, runtime, OS, and a profile-redacted executable path. Session diagnostics add
+attempt boundaries, route and steady-state timeout state, per-connection voice frame counts with
+first/last time and helper health; chat diagnostics are counts-only and never store the text.
 
 ## Session internals
 

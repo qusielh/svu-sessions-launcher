@@ -41,6 +41,7 @@ public sealed class RetryingSessionConnection : ISessionConnection
     private Timer? _guard;
     private int _attempt;
     private int _failures;
+    private long _attemptStartedUnixMs;
     private bool _joined;
     private bool _everJoined;
     private bool _gaveUp;
@@ -178,8 +179,12 @@ public sealed class RetryingSessionConnection : ISessionConnection
 
             _attempt++;
             attemptNumber = _attempt;
+            _attemptStartedUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         }
 
+        // The connection has no idea which retry it is, and the voice log is
+        // read together with these lines. Record the attempt boundary here.
+        Log.Write($"session attempt {attemptNumber}/{_maxAttempts} starting");
         Emit("{\"t\":\"retrying\",\"attempt\":" + attemptNumber + ",\"max\":" + _maxAttempts + "}");
         Task.Run(() => RunAttempt(attemptNumber));
     }
@@ -193,7 +198,7 @@ public sealed class RetryingSessionConnection : ISessionConnection
         }
         catch (Exception ex)
         {
-            Log.Write($"join attempt {attemptNumber} could not start: {ex.Message}");
+            Log.Write($"session attempt {attemptNumber}/{_maxAttempts} could not start: {ex.Message}");
             OnAttemptFailed(attemptNumber);
             return;
         }
@@ -226,6 +231,7 @@ public sealed class RetryingSessionConnection : ISessionConnection
             }
         };
 
+        Log.Write($"session attempt {attemptNumber}/{_maxAttempts} connection created");
         StartGuard(attemptNumber);
     }
 
@@ -277,7 +283,18 @@ public sealed class RetryingSessionConnection : ISessionConnection
             // connection starts sharing again.
             SharingChanged?.Invoke(false);
 
-            Log.Write($"session dropped after join (code {code}); rejoining");
+            long started;
+            lock (_gate)
+            {
+                started = _attemptStartedUnixMs;
+            }
+
+            long elapsedMs = started <= 0
+                ? 0
+                : Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - started);
+            Log.Write(
+                $"session attempt {attemptNumber}/{_maxAttempts} ended after {elapsedMs}ms "
+                + $"code={code}; rejoining");
             ScheduleRejoin(1200);
             return;
         }
@@ -316,6 +333,7 @@ public sealed class RetryingSessionConnection : ISessionConnection
     {
         bool retry;
         bool wasLive;
+        int failures;
 
         // Probe outside the lock: a network probe can take a moment and the UI
         // reads Inner()/HasExited from other threads.
@@ -352,7 +370,13 @@ public sealed class RetryingSessionConnection : ISessionConnection
                     _gaveUp = true;
                 }
             }
+
+            failures = _failures;
         }
+
+        Log.Write(
+            $"session attempt {attemptNumber}/{_maxAttempts} failed offline={offline} "
+            + $"live={wasLive} budget={failures}/{_maxAttempts} retry={retry}");
 
         StopGuard();
         Detach();

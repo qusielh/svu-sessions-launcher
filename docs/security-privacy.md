@@ -128,6 +128,12 @@ file once if the new location is empty; the old file is left alone because it is
   different working directory is outside the app's roaming folder and is not removed.
 - Lines are capped at 8,000 characters.
 - The file rotates at 1 MB to `error.previous.log`, so it cannot grow without bound.
+- The startup build line goes through `BuildIdentity.SanitizePath`, which replaces the Windows
+  profile and user name with `%USERPROFILE%` and `%USERNAME%`. It carries the version/commit,
+  file version, PID, architecture, install flavour, runtime, and OS, never a token or account.
+- Chat diagnostics are counts only. Voice diagnostics record route/control numbers, frame and
+  byte counts, first/last frame time, helper PID/exit code, queue depth, and blocked-write
+  duration; the voice payload and endpoint value are never logged.
 
 The log is still local diagnostic data. It can contain hostnames, session ids, class ids, and
 error text. Treat it as private when sharing a bug report; the sanitizer removes credentials,

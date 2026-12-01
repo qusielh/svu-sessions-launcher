@@ -367,6 +367,7 @@ public sealed class SessionEngine : IDisposable
             // channel. We never produce microphone audio; the announce alone
             // opens the channel (the vendor trace session_20261018_223722 starts
             // with one announce, followed by audio frames that we omit).
+            Log.Write($"voice control start index=2 channelOpen={_voiceChannelOpened} pending={_voicePending}");
             SendControlStart(connection, index);
             OpenVoiceChannel(connection);
         }
@@ -389,6 +390,7 @@ public sealed class SessionEngine : IDisposable
         {
             // Self may not be known yet; open once the roster arrives.
             _voicePending = true;
+            Log.Write("voice channel pending: self is not in the roster yet");
             return;
         }
 
@@ -396,10 +398,12 @@ public sealed class SessionEngine : IDisposable
         {
             connection.Send(Messages.MarshallVoiceAnnounce(_voiceNode));
             _voiceChannelOpened = true;
+            Log.Write("voice channel announce sent");
         }
-        catch
+        catch (Exception exception)
         {
             // Voice is optional; a failed announce must not fail the session.
+            Log.Write($"voice channel announce failed: {exception.GetType().Name}: {exception.Message}");
         }
     }
 
@@ -407,6 +411,7 @@ public sealed class SessionEngine : IDisposable
     {
         if (!_voicePending || _connection == null) return;
         _voicePending = false;
+        Log.Write("voice channel pending cleared: self joined, announcing");
         OpenVoiceChannel(_connection);
     }
 
@@ -602,7 +607,13 @@ public sealed class SessionEngine : IDisposable
         if (control == Message.Voice)
         {
             string endpoint = ExtractEndpoint(message);
-            if (endpoint.Length > 0) VoiceEndpointReceived?.Invoke(endpoint);
+            if (endpoint.Length > 0)
+            {
+                // The endpoint can name the relay the server chose. Only its
+                // length is recorded: a relay URL may carry a session token.
+                Log.Write($"voice endpoint received chars={endpoint.Length}");
+                VoiceEndpointReceived?.Invoke(endpoint);
+            }
             // Incoming tutor voice: hand the raw frame to the audio layer, which extracts
             // the 256-byte TrueSpeech payload and plays it through the 32-bit helper.
             try
@@ -616,7 +627,11 @@ public sealed class SessionEngine : IDisposable
                     MarkTalking(ExtractVoiceSender(frame));
                 }
             }
-            catch { }
+            catch (Exception exception)
+            {
+                // The frame payload is never logged; only the failure shape.
+                Log.Write($"voice frame dispatch failed: {exception.GetType().Name}: {exception.Message}");
+            }
             return;
         }
 
@@ -787,6 +802,8 @@ public sealed class SessionEngine : IDisposable
     private void NoteVoiceControl(int route, int index, bool open)
     {
         if (index != Messages.ControlIndexVoice || route <= 0) return;
+
+        Log.Write($"voice control route={route} index=2 open={open}");
 
         string clientId = route.ToString(CultureInfo.InvariantCulture);
         SessionPeer? changed = null;

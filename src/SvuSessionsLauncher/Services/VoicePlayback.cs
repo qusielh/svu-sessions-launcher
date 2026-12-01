@@ -44,6 +44,8 @@ public sealed class VoicePlayback : IDisposable
     private Stream? _stdin;
     private NamedPipeServerStream? _control;
     private bool _disposed;
+    private long _droppedFrames;
+    private long _lastSlowWriteLogMs;
 
     /// <summary>PID of the helper process rendering the tutor audio, or -1 when not running.</summary>
     public int ProcessId
@@ -122,6 +124,35 @@ public sealed class VoicePlayback : IDisposable
                 };
 
                 var process = new Process { StartInfo = info, EnableRaisingEvents = true };
+
+                // A helper that dies between frames is otherwise invisible: the
+                // next submit restarts it, but audio stopped in the gap. The
+                // exit line and its queue depth say whether that happened.
+                process.Exited += (_, _) =>
+                {
+                    int pid = -1;
+                    int code = int.MinValue;
+                    try
+                    {
+                        pid = process.Id;
+                        code = process.ExitCode;
+                    }
+                    catch
+                    {
+                        // The process object can be disposed during shutdown.
+                    }
+
+                    int queued;
+                    lock (_queueGate)
+                    {
+                        queued = _audio.Count;
+                    }
+
+                    Log.Write(
+                        $"voice playback: helper exited pid={pid} code={code} "
+                        + $"shutdown={_disposed} audioQueued={queued}");
+                };
+
                 try
                 {
                     process.Start();
@@ -283,6 +314,13 @@ public sealed class VoicePlayback : IDisposable
                 if (_audio.Count >= MaxQueuedAudio)
                 {
                     _audio.Dequeue();
+                    _droppedFrames++;
+                    if (_droppedFrames == 1 || _droppedFrames % 64 == 0)
+                    {
+                        Log.Write(
+                            $"voice playback: queue full (max={MaxQueuedAudio}), "
+                            + $"dropped oldest frame total={_droppedFrames}");
+                    }
                 }
 
                 _audio.Enqueue(record);
@@ -335,8 +373,31 @@ public sealed class VoicePlayback : IDisposable
 
             try
             {
+                long writeStarted = Stopwatch.GetTimestamp();
                 stream.Write(next, 0, next.Length);
                 stream.Flush();
+                long elapsedMs = (long)Stopwatch.GetElapsedTime(writeStarted).TotalMilliseconds;
+
+                // A helper that stops draining stdin blocks this writer and then
+                // backs audio into the bounded queue. Record the first slow write
+                // in each five-second window instead of every frame.
+                if (elapsedMs >= 2000)
+                {
+                    long now = Environment.TickCount64;
+                    if (now - Interlocked.Read(ref _lastSlowWriteLogMs) >= 5000)
+                    {
+                        Interlocked.Exchange(ref _lastSlowWriteLogMs, now);
+                        int queued;
+                        lock (_queueGate)
+                        {
+                            queued = _audio.Count;
+                        }
+
+                        Log.Write(
+                            $"voice playback: slow write ms={elapsedMs} bytes={next.Length} "
+                            + $"audioQueued={queued}");
+                    }
+                }
             }
             catch (Exception exception)
             {

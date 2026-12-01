@@ -28,6 +28,15 @@ public sealed class LinktivitySessionConnection : ISessionConnection
     private float _voiceVolume = 1f;
     private List<SessionChat>? _archiveChats;
 
+    // Per-connection voice evidence. A new connection (and a new helper) is
+    // created for every retry, so a live helper PID alone does not prove that
+    // tutor frames reached this attempt. These counters are written once on the
+    // first frame and once on dispose, never per frame.
+    private long _voiceFrames;
+    private long _voiceBytes;
+    private long _voiceFirstUnixMs;
+    private long _voiceLastUnixMs;
+
     public LinktivitySessionConnection(string host, int port, string sessionId, string user,
         int width, int height)
     {
@@ -178,6 +187,14 @@ public sealed class LinktivitySessionConnection : ISessionConnection
             // Already gone.
         }
 
+        // Snapshot before the helper is stopped so the summary says which helper
+        // carried this attempt's frames, not -1 after shutdown.
+        long frames = Interlocked.Read(ref _voiceFrames);
+        long bytes = Interlocked.Read(ref _voiceBytes);
+        long first = Interlocked.Read(ref _voiceFirstUnixMs);
+        long last = Interlocked.Read(ref _voiceLastUnixMs);
+        int helperPid = _voice.ProcessId;
+
         try
         {
             _voice.Dispose();
@@ -186,11 +203,22 @@ public sealed class LinktivitySessionConnection : ISessionConnection
         {
             // Already gone.
         }
+
+        Log.Write(
+            $"linktivity voice summary frames={frames} bytes={bytes} "
+            + $"first={FormatVoiceTime(first)} last={FormatVoiceTime(last)} helperPid={helperPid}");
     }
+
+    private static string FormatVoiceTime(long unixMs) =>
+        unixMs <= 0
+            ? "none"
+            : DateTimeOffset.FromUnixTimeMilliseconds(unixMs)
+                .ToLocalTime()
+                .ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
 
     private void OnSelfJoined(SessionPeer peer)
     {
-        Log.Write("linktivity hello");
+        Log.Write($"linktivity hello route={_engine.Route}");
 
         lock (_gate)
         {
@@ -331,9 +359,26 @@ public sealed class LinktivitySessionConnection : ISessionConnection
     /// </summary>
     private void OnVoiceFrame(byte[] frame)
     {
+        if (frame is null || frame.Length == 0)
+        {
+            return;
+        }
+
+        // The receive thread owns this callback. Counts are atomic because the
+        // dispose summary may read them while a final frame is in flight.
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Interlocked.CompareExchange(ref _voiceFirstUnixMs, now, 0);
+        Interlocked.Exchange(ref _voiceLastUnixMs, now);
+        Interlocked.Increment(ref _voiceFrames);
+        Interlocked.Add(ref _voiceBytes, frame.Length);
+
         try
         {
             _voice.Submit(frame);
+            if (Interlocked.Read(ref _voiceFrames) == 1)
+            {
+                Log.Write($"linktivity voice first frame bytes={frame.Length} helperPid={_voice.ProcessId}");
+            }
         }
         catch (Exception exception)
         {

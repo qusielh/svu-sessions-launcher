@@ -29,6 +29,10 @@ public partial class App : Application
         // before the first new log line. See F-028.
         Log.CleanupLegacyDiagnostics();
 
+        // Name the exact binary first. A live report is otherwise ambiguous
+        // when an installed beta and a local bin build both exist.
+        Log.Write(BuildIdentity.Describe());
+
         DispatcherUnhandledException += (_, args) =>
             Log.Write($"Unhandled UI exception: {args.Exception}");
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>

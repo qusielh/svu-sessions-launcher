@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Sockets;
 using System.Threading;
+using SvuSessionsLauncher.Services;
 
 namespace SvuSessionsLauncher.Linktivity;
 
@@ -131,6 +132,7 @@ public sealed class LinkConnection : IDisposable
                     break;
                 }
                 _route = message.GetRoute();
+                Log.Write($"link route negotiated route={_route}");
                 if (_route == RouteChange)
                 {
                     if (ChangeRoute(message))
@@ -164,15 +166,21 @@ public sealed class LinkConnection : IDisposable
         // thread would wait forever instead of reporting the failed attempt.
         if (_route != 0)
         {
+            bool infinite = false;
             try
             {
                 _sock?.ReceiveTimeout = Timeout.Infinite;
+                infinite = true;
             }
             catch (Exception)
             {
                 // The link can be killed between the route and this point; the
                 // receive loop below sees the closed stream and unwinds.
             }
+
+            // This line is the proof that the running build has the steady-state
+            // infinite timeout. A 10060 after it cannot be the old 10 s window.
+            Log.Write($"link receive ready route={_route} timeout={(infinite ? "infinite" : "unchanged")}");
         }
 
         _routeEvent.Set();
@@ -211,6 +219,7 @@ public sealed class LinkConnection : IDisposable
         string[] parts = BufferConversion.GetStrings(message.Buffer!, 2, message.GetInt(0, 2));
         _host = parts[0];
         _port = int.Parse(parts[1]);
+        Log.Write($"link route changing to {_host}:{_port}");
         try
         {
             // The route-change message ends the old link. Close it before
