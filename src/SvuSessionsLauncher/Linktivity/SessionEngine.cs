@@ -5,13 +5,14 @@ using System.Text;
 namespace SvuSessionsLauncher.Linktivity;
 
 /// <summary>
-/// A member's microphone/voice state, matching the vendor peer icons: the mic
-/// off, on but idle, or the member actively speaking.
+/// A member's voice state, matching the vendor peer icons: no voice capability,
+/// voice available but idle, or the member actively speaking. There is no wire
+/// flag for "microphone is currently open"; see <see cref="SessionPeer"/>.
 /// </summary>
 public enum MicStatus
 {
     Off = 0,
-    On = 1,
+    Available = 1,
     Talking = 2
 }
 
@@ -35,19 +36,32 @@ public sealed class SessionPeer
     public string OsArch { get; set; } = "";
     public string[] Fields { get; set; } = Array.Empty<string>();
 
-    // Per-member microphone / voice status. The wire exposes no live mic flag:
-    // roster field 49 is a *static* capability bitmap ('11111111111111111' for
-    // every peer, including students who never speak), so it cannot mean "mic
-    // is on". What we can observe is actual speech: VoiceTalking is derived
-    // locally from inbound voice frames (SessionEngine.MarkTalking). Once a
-    // member has been heard once we know they can speak, which is the only
-    // truthful source for the idle "on" icon. The local user stays Off by
-    // policy (listen-only).
-    public bool VoiceEnabled { get; set; }
+    // The vendor peer voice icon has exactly three states
+    // (PeersApplet.stateChanged case 2/30:
+    //   m_image[2][talk ? 2 : (controls[2] ? 1 : 0)]).
+    //
+    // controls[2] is seeded at roster load from "the local client has the voice
+    // applet" AND roster field 49 position 2 != '0'
+    // (PeerData.init: controls[i] = ctrlEnabled[i] && field49[i] != '0').
+    // Field 49 is a capability bitmap, not a live microphone flag: every peer in
+    // the 2026-10-18 capture advertises '11111111111111111'. The server's
+    // 2001/2002/3009/3010 control frames never write controls[2] for a remote
+    // peer, so the idle icon means "voice available", never "microphone open".
+    //
+    // Talking is the only live state. It is derived locally from inbound voice
+    // frames and lasts 2222 ms after the last frame (PeersApplet.VOICE_ICON +
+    // 2222, the same window ControlApplet uses).
+    public bool VoiceCapable { get; set; }
+
+    // Server voice-control lifecycle for this peer's route: 2001 index 2 starts
+    // the voice applet, 2002 index 2 stops it. Recorded because it is the only
+    // server-side signal about a peer's voice channel; it deliberately does NOT
+    // repaint the idle icon, because the vendor never maps it to controls[2].
+    public bool VoiceOpen { get; set; }
 
     public bool VoiceTalking { get; set; }
 
-    public MicStatus Mic => VoiceTalking ? MicStatus.Talking : (VoiceEnabled ? MicStatus.On : MicStatus.Off);
+    public MicStatus Mic => VoiceTalking ? MicStatus.Talking : (VoiceCapable ? MicStatus.Available : MicStatus.Off);
 
     public static SessionPeer FromFields(string[] fields)
     {
@@ -62,9 +76,12 @@ public sealed class SessionPeer
             name = At(2);
         }
 
-        // Field 49 is a capability bitmap ('0'/'1'), *not* live mic state: every
-        // peer advertises the same '11111111111111111'. Mic status starts Off
-        // and is upgraded only when that member is actually heard.
+        // Field 49 is the capability bitmap (PeerData.init). Character 2 is the
+        // voice capability the vendor maps to controls[2]; it is static, so it
+        // seeds the idle "audio available" icon, not a live mic state.
+        string capabilities = At(49);
+        bool voiceCapable = capabilities.Length > 2 && capabilities[2] != '0';
+
         return new SessionPeer
         {
             Connection = At(0),
@@ -83,6 +100,7 @@ public sealed class SessionPeer
             OsName = At(45),
             OsVersion = At(46),
             OsArch = At(47),
+            VoiceCapable = voiceCapable,
             Fields = fields
         };
     }
@@ -605,10 +623,16 @@ public sealed class SessionEngine : IDisposable
         // the server tells the client to activate a control (PeersStubApplet
         // applyControlMessage case 2001 -> load the control at that index).
         // Capture 223722 shows "start 2 (voice)" and "start 3 (viewer)".
-        if (control == Messages.ControlGroup && request == Messages.RequestControlStart)
+        if (control == Messages.ControlGroup
+            && (request == Messages.RequestControlStart || request == Messages.RequestControlStop))
         {
             int index = message.BufferLength >= 2 ? BufferConversion.BytesToInt(message.Buffer!, 0, 2) : -1;
-            StartServerControl(_connection!, index);
+            NoteVoiceControl(message.GetRoute(), index, request == Messages.RequestControlStart);
+
+            if (request == Messages.RequestControlStart)
+            {
+                StartServerControl(_connection!, index);
+            }
             return;
         }
 
@@ -622,6 +646,7 @@ public sealed class SessionEngine : IDisposable
         {
             int index = message.BufferLength >= 2 ? BufferConversion.BytesToInt(message.Buffer!, 0, 2) : -1;
             int value = message.BufferLength >= 4 ? BufferConversion.BytesToInt(message.Buffer!, 2, 2) : 0;
+            NoteVoiceControl(message.GetRoute(), index, value != 0);
             // Voice index 2 is the tutor's enable/disable-mic request. This client
             // is listen-only and sends no periodic voice frames, so there is no
             // outbound mic to re-enable; deliberately do not restart voice traffic.
@@ -688,11 +713,15 @@ public sealed class SessionEngine : IDisposable
             _byConnection.TryGetValue(peer.Connection, out existing);
 
             // A roster update replaces the whole peer object, so carry the live
-            // "talking" flag over -- otherwise an unrelated 3001 update would
-            // blank the speaker icon mid-sentence.
+            // states over -- otherwise an unrelated 3001 update would blank the
+            // speaker icon mid-sentence or forget the server's voice lifecycle.
             if (existing is { VoiceTalking: true })
             {
                 peer.VoiceTalking = true;
+            }
+            if (existing is { VoiceOpen: true })
+            {
+                peer.VoiceOpen = true;
             }
 
             _byConnection[peer.Connection] = peer;
@@ -726,6 +755,42 @@ public sealed class SessionEngine : IDisposable
     }
 
     /// <summary>
+    /// Records the server's voice-control lifecycle for the node named by a
+    /// frame's route (2001 start, 2002 stop, 3009 enable/disable index 2). The
+    /// route is the vendor node id (<see cref="SessionPeer.ClientId"/>), not a
+    /// display name. This never touches <see cref="SessionPeer.Mic"/>: the
+    /// vendor repaints a remote peer only from field 49 capability and its own
+    /// 2222 ms talk timer, so treating this as live mic state is what produced
+    /// the false "microphone on" rows.
+    /// </summary>
+    private void NoteVoiceControl(int route, int index, bool open)
+    {
+        if (index != Messages.ControlIndexVoice || route <= 0) return;
+
+        string clientId = route.ToString(CultureInfo.InvariantCulture);
+        SessionPeer? changed = null;
+        lock (_gate)
+        {
+            SessionPeer? self = Self;
+            if (self != null && string.Equals(self.ClientId, clientId, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            foreach (SessionPeer peer in _byConnection.Values)
+            {
+                if (!string.Equals(peer.ClientId, clientId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (peer.VoiceOpen == open) return;
+                peer.VoiceOpen = open;
+                changed = peer;
+                break;
+            }
+        }
+
+        if (changed != null) PeerUpdated?.Invoke(changed);
+    }
+
+    /// <summary>
     /// Marks the peer that owns <paramref name="node"/> as speaking and starts the
     /// sweeper that clears the flag once the peer has been silent for
     /// <see cref="TalkWindowMs"/> (the vendor's mic-active icon window).
@@ -736,7 +801,7 @@ public sealed class SessionEngine : IDisposable
 
         long now = Environment.TickCount64;
         SessionPeer? peer = null;
-        bool flipped = false;
+        bool flipped;
         lock (_gate)
         {
             _voiceLastAt[node] = now;
@@ -744,13 +809,11 @@ public sealed class SessionEngine : IDisposable
 
             if (!_byConnection.TryGetValue(node, out peer)) return;
 
-            // Hearing a member is the only truthful confirmation that their mic
-            // is live, so this is what turns the idle "on" icon on.
-            bool upgraded = !peer.VoiceEnabled;
-            peer.VoiceEnabled = true;
-            bool wasTalking = peer.VoiceTalking;
+            // Hearing a member only proves they are speaking right now. It does
+            // not turn the idle icon into "microphone on": the vendor clears the
+            // green mic after 2222 ms and falls back to the capability icon.
+            flipped = !peer.VoiceTalking;
             peer.VoiceTalking = true;
-            flipped = upgraded || !wasTalking;
             if (!flipped) return;
         }
 

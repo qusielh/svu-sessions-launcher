@@ -85,7 +85,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | `VendorHandshake.cs` | The vendor's fixed "SSL" preamble. Not TLS. |
 | `Message.cs` | One 16-byte-header wire frame, flags, compression, and obfuscation helpers. |
 | `Messages.cs` | Builders and parsers for join, heartbeat, roster, chat, voice, and viewport frames. Field order is protocol-critical. |
-| `SessionEngine.cs` | The student session: join, roster, public chat, voice frames, viewport dispatch, and lifecycle, including the 30-second vendor HEART_BEAT that holds an application-idle link. |
+| `SessionEngine.cs` | The student session: join, roster, public chat, voice frames, viewport dispatch, and lifecycle, including the 30-second vendor HEART_BEAT that holds an application-idle link. Peer voice status is field-49 capability plus the vendor 2222 ms talk window; 2001/2002/3009 index-2 frames track the voice-control lifecycle without painting a remote mic (ADR-036). |
 | `ViewportProtocol.cs` | Decodes the screen-share command stream into a persistent BGRA buffer, with validated geometry and 64-bit tile arithmetic. |
 | `BufferConversion.cs` | Little-endian integers and length-prefixed strings for the wire format. |
 

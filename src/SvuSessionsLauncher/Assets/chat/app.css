@@ -946,8 +946,9 @@ html.chat-preparing .app {
 }
 
 .member .m-mic.mic-1 {
-  color: var(--text);
-  opacity: 1;
+  /* Idle voice available: a muted speaker, never the accent "talking" state. */
+  color: var(--muted);
+  opacity: .9;
 }
 
 .member .m-mic.mic-2 {

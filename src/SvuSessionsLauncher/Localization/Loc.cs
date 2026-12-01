@@ -197,8 +197,8 @@ public sealed class Loc : INotifyPropertyChanged
             ["chat.noInternet"] = "No internet connection",
             ["chat.retryingIn"] = "retrying in {0}s",
             ["chat.speaking"] = "Speaking",
-            ["chat.micOn"] = "Microphone on",
-            ["chat.micOff"] = "Microphone off",
+            ["chat.audioAvailable"] = "Audio available",
+            ["chat.audioUnavailable"] = "Audio unavailable",
             ["chat.unknownAuthor"] = "Unknown",
 
             ["diag.button"] = "Diagnostics",
@@ -425,8 +425,8 @@ public sealed class Loc : INotifyPropertyChanged
             ["chat.noInternet"] = "لا يوجد اتصال بالإنترنت",
             ["chat.retryingIn"] = "إعادة المحاولة بعد {0} ثانية",
             ["chat.speaking"] = "يتحدث",
-            ["chat.micOn"] = "الميكروفون مفتوح",
-            ["chat.micOff"] = "الميكروفون مكتوم",
+            ["chat.audioAvailable"] = "الصوت متاح",
+            ["chat.audioUnavailable"] = "الصوت غير متاح",
             ["chat.unknownAuthor"] = "غير معروف",
 
             ["diag.button"] = "التشخيص",

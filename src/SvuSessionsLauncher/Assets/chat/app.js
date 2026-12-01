@@ -61,8 +61,8 @@
     "chat.noInternet": "No internet connection",
     "chat.retryingIn": "retrying in {0}s",
     "chat.speaking": "Speaking",
-    "chat.micOn": "Microphone on",
-    "chat.micOff": "Microphone off",
+    "chat.audioAvailable": "Audio available",
+    "chat.audioUnavailable": "Audio unavailable",
     "chat.unknownAuthor": "Unknown"
   };
 
@@ -780,12 +780,15 @@
 
   // ---------------------------------------------------------------- member mic status
 
-  // Draws a member's microphone state beside their name, mirroring the vendor's
-  // peer voice icon: 0 = mic off, 1 = mic on (idle), 2 = speaking. The state
-  // arrives on each peer entry as `mic` (see the engine's SessionPeer.Mic).
+  // Draws a member's voice state beside their name, mirroring the vendor's
+  // peer voice icon: 0 = no voice capability (blank/slashed), 1 = voice
+  // available and idle (speaker), 2 = speaking (microphone). The state arrives
+  // on each peer entry as `mic` (see the engine's SessionPeer.Mic). State 1 is
+  // deliberately not a microphone: the vendor ships voice_chat.gif (a speaker)
+  // for idle peers and micapplet.gif only while they talk.
   function makeMicIcon(mic) {
     var state = typeof mic === "number" ? mic : 0;
-    var key = state === 2 ? "chat.speaking" : (state === 1 ? "chat.micOn" : "chat.micOff");
+    var key = state === 2 ? "chat.speaking" : (state === 1 ? "chat.audioAvailable" : "chat.audioUnavailable");
     var s = document.createElement("span");
     s.className = "m-mic mic-" + state;
     s.title = t(key);
@@ -798,6 +801,20 @@
     svg.setAttribute("height", "14");
     svg.setAttribute("fill", "none");
     svg.setAttribute("stroke", "currentColor");
+
+    if (state === 1) {
+      // Speaker cone plus one sound wave, matching voice_chat.gif.
+      var cone = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      cone.setAttribute("d", "M4 9v6h4l5 4V5L8 9H4z");
+      svg.appendChild(cone);
+
+      var wave = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      wave.setAttribute("d", "M16 9a4 4 0 0 1 0 6");
+      svg.appendChild(wave);
+
+      s.appendChild(svg);
+      return s;
+    }
     svg.setAttribute("stroke-width", "2");
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("stroke-linejoin", "round");

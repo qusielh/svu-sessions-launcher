@@ -376,6 +376,14 @@ the helper's own Core Audio session, so they affect only the tutor's audio. The 
 0 to 300%; the session volume stops at 100%, so the helper applies software gain above that and
 keeps the session level at 1.0.
 
+The member list shows three peer voice states: no voice capability (slashed microphone), voice
+available but idle (speaker), and talking (accent microphone for 2222 ms after the last inbound
+voice frame). This matches the vendor's `voice_chat.gif`/`micapplet.gif`/`spacer.gif` set. The
+idle state comes from roster field 49 position 2, a static capability bit; it does not mean the
+microphone is open. The server's 2001/2002/3009 control frames never paint a remote peer's icon,
+and a remote mute is not broadcast, so the client records the voice-control lifecycle separately
+and does not claim a live microphone it cannot observe (ADR-036).
+
 The launcher never opens a microphone. The 2017 client had student mute and tutor force-mute, but
 starting a broadcast switched every student microphone on by default, and the student audio path
 stuttered and produced noise that turned the tutor's voice into gibberish for the whole room.
