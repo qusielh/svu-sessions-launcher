@@ -85,8 +85,10 @@ public sealed record ThemePalette(
 /// (unfrozen) brush. All consumers reference the keys with
 /// <c>DynamicResource</c>, so re-assigning a key repaints every window, list,
 /// chip and popup instantly — no rebuild, reload or re-fetch. Gradients are
-/// replaced the same way, stop by stop. The app font is swapped through the
-/// <c>Font.App</c> key, which styles also consume via <c>DynamicResource</c>.
+/// replaced the same way, stop by stop. The app font is published once through
+/// the <c>Font.App</c> key, which styles also consume via <c>DynamicResource</c>;
+/// it is a composite that follows the script of each character, not the UI
+/// language.
 /// </summary>
 public static class ThemeManager
 {
@@ -406,34 +408,33 @@ public static class ThemeManager
         PreviewChanged?.Invoke();
     }
 
-    /// <summary>Swaps the app font: bundled Cairo for Arabic, Rubik for English.</summary>
-    public static void ApplyFont(string? language)
+    /// <summary>
+    /// Publishes the app font. It is a composite that resolves each character by
+    /// script: the Arabic ranges use Cairo and every other character uses Rubik.
+    /// The same family is published in both UI languages, so a string that is
+    /// identical in both keeps its face across a language switch.
+    /// </summary>
+    public static void ApplyFont()
     {
-        var arabic = string.Equals(language, "ar", StringComparison.OrdinalIgnoreCase);
         var fontDirectory = Path.TrimEndingDirectorySeparator(
             Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts"));
-        var fontUri = new Uri(fontDirectory + Path.DirectorySeparatorChar);
 
-        FontFamily CreateFamily(string familyName, string fallback)
+        FontFamily appFont;
+        try
         {
-            try
-            {
-                return new FontFamily(fontUri, "./#" + familyName);
-            }
-            catch
-            {
-                return new FontFamily(fallback);
-            }
+            appFont = ScriptFont.Create(fontDirectory);
         }
-
-        var english = CreateFamily("Rubik", "Rubik, Segoe UI, Tahoma, Arial");
-        var arabicFamily = CreateFamily("Cairo", "Cairo, Dubai, Segoe UI, Tahoma, Arial");
+        catch
+        {
+            // A missing composite is a packaging fault, not a reason to take the
+            // app down. A system stack keeps one face for a given string in both
+            // languages; Arabic loses Cairo, but the script rule still holds.
+            appFont = new FontFamily("Rubik, Segoe UI, Tahoma, Arial");
+        }
 
         if (Application.Current is { } app)
         {
-            app.Resources["Font.English"] = english;
-            app.Resources["Font.Arabic"] = arabicFamily;
-            app.Resources["Font.App"] = arabic ? arabicFamily : english;
+            app.Resources["Font.App"] = appFont;
         }
     }
 

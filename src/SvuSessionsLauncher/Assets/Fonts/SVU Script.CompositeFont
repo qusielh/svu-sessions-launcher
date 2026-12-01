@@ -1,0 +1,15 @@
+<FontFamily xmlns="http://schemas.microsoft.com/winfx/2006/xaml/composite-font"
+            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+            xmlns:System="clr-namespace:System;assembly=mscorlib">
+  <FontFamily.FamilyNames>
+    <System:String x:Key="en-US">SVU Script</System:String>
+  </FontFamily.FamilyNames>
+  <!-- Keep the Arabic range list in sync with the Cairo @font-face unicode-range
+       in login.css, studio.css, and app.css. Both layers must resolve the same
+       characters, or a native label and an HTML label disagree. -->
+  <FontFamily.FamilyMaps>
+    <FontFamilyMap Unicode="0600-06FF,0750-077F,0870-08FF,FB50-FDFF,FE70-FEFF,1EE00-1EEFF"
+                   Target="./#Cairo" Scale="1.0" />
+    <FontFamilyMap Unicode="0000-10FFFF" Target="./#Rubik" Scale="1.0" />
+  </FontFamily.FamilyMaps>
+</FontFamily>

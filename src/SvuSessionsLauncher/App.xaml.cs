@@ -61,15 +61,14 @@ public partial class App : Application
             _settings.Save();
         }
 
-        // Apply the saved appearance + language font before any window loads.
+        // Apply the saved appearance and the script-based font before any window loads.
         ThemeManager.Apply(
             ThemeManager.Parse(_settings.Theme),
             _settings.Accent,
             _settings.Header,
             _settings.Ink,
             _settings.AccentHex);
-        ThemeManager.ApplyFont(Loc.Instance.Language);
-        Loc.LanguageChanged += () => ThemeManager.ApplyFont(Loc.Instance.Language);
+        ThemeManager.ApplyFont();
 
         await RunAppAsync();
     }
