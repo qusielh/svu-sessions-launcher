@@ -78,14 +78,21 @@ public partial class MainStudioWindow : Window
     private bool _downloadsDirty;
 
     private UpdateRelease? _update;
+    private string _updateState = "available";
+    private double _updateProgress;
+    private string? _updateErrorKey;
+    private DownloadedUpdate? _downloadedUpdate;
+    private CancellationTokenSource? _updateDownloadCts;
 
     /// <summary>Completes when the studio page has painted and accepted initial state.</summary>
     public Task PageReady => _pageReady.Task;
 
     /// <summary>
     /// Publishes a newer release to the studio page. Safe to call before the
-    /// page is ready: the value is included in the first state push. Passing
-    /// <c>null</c> hides the banner until the next app start.
+    /// page is ready: the value is included in the first state push. An
+    /// installed copy starts the verified background download immediately; a
+    /// portable copy keeps the release-page action. Passing <c>null</c> hides
+    /// the banner until the next app start and cancels a download in progress.
     /// </summary>
     public void SetUpdate(UpdateRelease? release)
     {
@@ -94,8 +101,143 @@ public partial class MainStudioWindow : Window
             return;
         }
 
+        CancelUpdateDownload();
+        _downloadedUpdate = null;
         _update = release;
+        _updateState = "available";
+        _updateProgress = 0;
+        _updateErrorKey = null;
+
+        if (release is { CanInstall: true } && UpdateInstaller.IsInstalledCopy())
+        {
+            StartUpdateDownload();
+        }
+        else
+        {
+            PushState();
+        }
+    }
+
+    private void StartUpdateDownload()
+    {
+        if (_disposed || _update is not { CanInstall: true } release)
+        {
+            return;
+        }
+
+        CancelUpdateDownload();
+        var cts = new CancellationTokenSource();
+        _updateDownloadCts = cts;
+        _updateState = "downloading";
+        _updateProgress = 0;
+        _updateErrorKey = null;
+        _downloadedUpdate = null;
         PushState();
+        _ = DownloadUpdateAsync(release, cts);
+    }
+
+    private async Task DownloadUpdateAsync(UpdateRelease release, CancellationTokenSource cts)
+    {
+        try
+        {
+            var progress = new Progress<double>(value =>
+            {
+                if (_disposed || cts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                _updateProgress = Math.Clamp(value, 0d, 1d);
+                _updateState = "downloading";
+                PushState();
+            });
+
+            var downloaded = await UpdateDownloader.DownloadAsync(
+                release,
+                AppPaths.UpdatesDirectory,
+                progress,
+                cts.Token);
+
+            if (_disposed || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _downloadedUpdate = downloaded;
+            _updateState = "ready";
+            _updateProgress = 1;
+            _updateErrorKey = null;
+            PushState();
+        }
+        catch (OperationCanceledException)
+        {
+            // A dismiss, sign-out, or window close owns the state; no banner.
+        }
+        catch (Exception ex)
+        {
+            if (_disposed || cts.IsCancellationRequested)
+            {
+                return;
+            }
+
+            Log.Write($"update: download failed: {ex.Message}");
+            _updateState = "failed";
+            _updateErrorKey = ex is InvalidDataException
+                ? "update.error.verify"
+                : "update.error.download";
+            PushState();
+        }
+        finally
+        {
+            if (ReferenceEquals(_updateDownloadCts, cts))
+            {
+                _updateDownloadCts = null;
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private void CancelUpdateDownload()
+    {
+        var cts = _updateDownloadCts;
+        _updateDownloadCts = null;
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already finished; nothing to cancel.
+        }
+    }
+
+    private void InstallUpdate()
+    {
+        var downloaded = _downloadedUpdate;
+        if (downloaded is null)
+        {
+            OpenUpdate();
+            return;
+        }
+
+        if (!UpdateInstaller.Launch(
+                downloaded.Path,
+                downloaded.Sha256,
+                AppPaths.UpdatesDirectory))
+        {
+            _updateState = "failed";
+            _updateErrorKey = "update.error.install";
+            PushState();
+            return;
+        }
+
+        Application.Current?.Shutdown();
     }
 
     public MainStudioWindow()
@@ -299,6 +441,7 @@ public partial class MainStudioWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _disposed = true;
+        CancelUpdateDownload();
         _pageReady.TrySetResult();
         _pushTimer.Stop();
         _revealTimer?.Stop();
@@ -744,7 +887,11 @@ public partial class MainStudioWindow : Window
             {
                 version = _update.DisplayVersion,
                 name = _update.Name,
-                url = _update.Url
+                url = _update.Url,
+                state = _updateState,
+                progress = Math.Round(_updateProgress, 3),
+                error = _updateErrorKey is null ? null : Loc.Instance[_updateErrorKey],
+                canInstall = _update.CanInstall
             },
             language = new
             {
@@ -935,7 +1082,10 @@ public partial class MainStudioWindow : Window
             "download.status.failed", "download.status.cancelled",
             "download.retrying", "download.error", "download.error.noLink", "download.error.file",
             "download.done", "download.doneSome", "download.allClasses",
-            "update.title", "update.version", "update.release", "update.dismiss"
+            "update.title", "update.version", "update.release", "update.dismiss",
+            "update.download", "update.downloading", "update.progress", "update.readyTitle",
+            "update.ready", "update.install", "update.failedTitle", "update.failed",
+            "update.retry", "update.error.download", "update.error.verify", "update.error.install"
         };
 
         var strings = new Dictionary<string, string>(keys.Length, StringComparer.Ordinal);
@@ -1169,6 +1319,12 @@ public partial class MainStudioWindow : Window
                     break;
                 case "openRepo":
                     OpenRepository();
+                    break;
+                case "updateDownload":
+                    StartUpdateDownload();
+                    break;
+                case "updateInstall":
+                    InstallUpdate();
                     break;
                 case "updateRelease":
                     OpenUpdate();

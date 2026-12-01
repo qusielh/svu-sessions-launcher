@@ -215,10 +215,53 @@
         }
 
         banner.hidden = false;
-        const version = $("#updateVersion");
-        if (version) {
-            version.textContent = t("update.version").replace("{0}", update.version || "");
+        const stateName = update.state || "available";
+        const version = update.version || "";
+        const progress = Math.max(0, Math.min(1, Number(update.progress) || 0));
+        const canInstall = update.canInstall === true;
+
+        const title = banner.querySelector(".update-copy strong");
+        if (title) {
+            title.textContent = stateName === "ready" ? t("update.readyTitle")
+                : stateName === "failed" ? t("update.failedTitle")
+                : stateName === "downloading" ? t("update.downloading")
+                : t("update.title");
         }
+
+        const line = $("#updateVersion");
+        if (line) {
+            if (stateName === "downloading") {
+                line.textContent = t("update.progress")
+                    .replace("{0}", version)
+                    .replace("{1}", String(Math.round(progress * 100)));
+            } else if (stateName === "ready") {
+                line.textContent = t("update.ready").replace("{0}", version);
+            } else if (stateName === "failed") {
+                line.textContent = update.error || t("update.failed");
+            } else {
+                line.textContent = t("update.version").replace("{0}", version);
+            }
+        }
+
+        const action = $("#updateAction");
+        if (!action) {
+            return;
+        }
+
+        const downloading = stateName === "downloading";
+        const ready = stateName === "ready" && canInstall;
+        const retry = stateName === "failed" && canInstall;
+        const installable = canInstall && !downloading;
+        action.disabled = downloading;
+        action.dataset.action = ready ? "updateInstall"
+            : downloading || retry || installable ? "updateDownload"
+            : "updateRelease";
+        action.textContent = downloading
+            ? String(Math.round(progress * 100)) + "%"
+            : ready ? t("update.install")
+            : retry ? t("update.retry")
+            : installable ? t("update.download")
+            : t("update.release");
     }
 
     function updateStrings() {
@@ -1614,6 +1657,12 @@
                 break;
             case "openRepo":
                 send("openRepo");
+                break;
+            case "updateDownload":
+                send("updateDownload");
+                break;
+            case "updateInstall":
+                send("updateInstall");
                 break;
             case "updateRelease":
                 send("updateRelease");

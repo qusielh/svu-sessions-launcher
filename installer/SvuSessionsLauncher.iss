@@ -3,10 +3,10 @@
 ; The installer is per-user: no administrator rights, no silent runtime installs.
 
 #ifndef AppVersion
-  #define AppVersion "3.0.0-beta.1"
+  #define AppVersion "3.0.0-beta.2"
 #endif
 #ifndef VersionInfoVersion
-  #define VersionInfoVersion "3.0.0.1"
+  #define VersionInfoVersion "3.0.0.2"
 #endif
 #ifndef StageDir
   #define StageDir "..\dist\stage"
@@ -72,7 +72,16 @@ Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
 
+[UninstallDelete]
+; WebView2 creates this profile next to the executable at runtime. It is not
+; part of the installed file list, so Inno would otherwise leave the cache
+; folder behind in the install directory.
+Type: filesandordirs; Name: "{app}\SvuSessionsLauncher.exe.WebView2"
+
 [Run]
+; The in-app updater starts setup with /RELAUNCH=1 and exits. A silent install
+; has no final wizard page, so the new build is started here instead.
+Filename: "{app}\{#AppExeName}"; Flags: nowait skipifnotsilent; Check: ShouldRelaunch
 Filename: "{app}\{#AppExeName}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -83,6 +92,11 @@ begin
   Result := FindFirst(BaseDir + '\' + Framework + '\10.*', FindRec);
   if Result then
     FindClose(FindRec);
+end;
+
+function ShouldRelaunch(): Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
 end;
 
 function HasWebView2(): Boolean;

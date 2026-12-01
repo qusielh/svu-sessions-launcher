@@ -3,15 +3,18 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace SvuSessionsLauncher.Services;
 
 /// <summary>
 /// Checks the public GitHub release feed for a newer build. The check is
 /// deliberately small and unauthenticated: one request per app start, no
-/// token, no account data, and no install action. It runs after the studio is
-/// visible and a failure is silent, so a missing network never delays or
-/// blocks the app.
+/// token, and no account data. It runs after the studio is visible and a
+/// failure is silent, so a missing network never delays or blocks the app.
+/// The checker never downloads or installs anything; when it finds a newer
+/// release, <see cref="UpdateDownloader"/> and <see cref="UpdateInstaller"/>
+/// handle the verified, user-started update.
 /// </summary>
 public static class UpdateChecker
 {
@@ -145,11 +148,14 @@ public static class UpdateChecker
                         ? nameElement.GetString()
                         : null;
 
+                var assets = ParseAssets(element);
                 var release = new UpdateRelease(
                     tag!,
                     string.IsNullOrWhiteSpace(name) ? tag! : name!,
                     url,
-                    version);
+                    version,
+                    assets.Setup,
+                    assets.Checksums);
 
                 if (best is null || release.Version.CompareTo(best.Version) > 0)
                 {
@@ -186,6 +192,168 @@ public static class UpdateChecker
             && uri.AbsolutePath.StartsWith(
                 "/qusielh/svu-sessions-launcher/releases/",
                 StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Finds the two assets the updater can install: the x64 setup and the
+    /// release's <c>SHA256SUMS.txt</c>. Both must be present and valid; a
+    /// release without them stays a "View release" link instead of an
+    /// unverifiable install.
+    /// </summary>
+    private static (UpdateAsset? Setup, UpdateAsset? Checksums) ParseAssets(JsonElement element)
+    {
+        if (!element.TryGetProperty("assets", out var assets)
+            || assets.ValueKind != JsonValueKind.Array)
+        {
+            return (null, null);
+        }
+
+        UpdateAsset? setup = null;
+        UpdateAsset? checksums = null;
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object
+                || !asset.TryGetProperty("name", out var nameElement)
+                || nameElement.ValueKind != JsonValueKind.String
+                || !asset.TryGetProperty("browser_download_url", out var urlElement)
+                || urlElement.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+
+            var name = nameElement.GetString();
+            var url = urlElement.GetString();
+            if (name is null
+                || url is null
+                || !IsSafeAssetName(name)
+                || !IsAllowedAssetUrl(url, name)
+                || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            {
+                continue;
+            }
+
+            var size = 0L;
+            if (asset.TryGetProperty("size", out var sizeElement)
+                && sizeElement.ValueKind == JsonValueKind.Number)
+            {
+                sizeElement.TryGetInt64(out size);
+            }
+
+            // A setup above the cap is not a plausible release asset and must
+            // never be streamed to disk.
+            if (size > UpdateDownloader.MaxSetupBytes)
+            {
+                continue;
+            }
+
+            if (setup is null
+                && name.StartsWith("SVU-Sessions-Launcher-", StringComparison.Ordinal)
+                && name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                setup = new UpdateAsset(name, uri, size);
+            }
+            else if (checksums is null
+                && string.Equals(name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+            {
+                checksums = new UpdateAsset(name, uri, size);
+            }
+        }
+
+        return (setup, checksums);
+    }
+
+    /// <summary>
+    /// Accepts only this repository's release-download URLs, and only when the
+    /// URL's final segment is the asset name the feed declared. GitHub serves
+    /// assets from <c>github.com</c> and redirects to a storage host; the
+    /// redirect is followed by <see cref="HttpClient"/>.
+    /// </summary>
+    public static bool IsAllowedAssetUrl(string? url, string? assetName)
+    {
+        if (string.IsNullOrWhiteSpace(assetName)
+            || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase)
+            || !uri.IsDefaultPort
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || uri.Query.Length != 0
+            || uri.Fragment.Length != 0
+            || !uri.AbsolutePath.StartsWith(
+                "/qusielh/svu-sessions-launcher/releases/download/",
+                StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var last = uri.Segments.Length == 0
+            ? string.Empty
+            : Uri.UnescapeDataString(uri.Segments[^1]);
+        return string.Equals(last, assetName, StringComparison.Ordinal);
+    }
+
+    private static bool IsSafeAssetName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 200)
+        {
+            return false;
+        }
+
+        if (name is "." or ".."
+            || name.Contains('/')
+            || name.Contains('\\')
+            || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Reads the expected SHA256 for <paramref name="fileName"/> from a
+    /// <c>SHA256SUMS.txt</c> body. Accepts the project's
+    /// <c>SHA256  &lt;hash&gt;  &lt;name&gt;</c> form and the common
+    /// <c>&lt;hash&gt;  &lt;name&gt;</c> / <c>&lt;hash&gt; *&lt;name&gt;</c>
+    /// forms. Returns <c>null</c> when the file is missing or malformed, so an
+    /// update is never installed without a published digest.
+    /// </summary>
+    public static string? ParseChecksums(string? text, string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(fileName))
+        {
+            return null;
+        }
+
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            if (line.StartsWith("SHA256", StringComparison.OrdinalIgnoreCase))
+            {
+                line = line[6..].TrimStart();
+            }
+
+            var match = Regex.Match(line, @"^([0-9A-Fa-f]{64})\s+\*?(.+)$");
+            if (!match.Success)
+            {
+                continue;
+            }
+
+            if (string.Equals(match.Groups[2].Value.Trim(), fileName, StringComparison.OrdinalIgnoreCase))
+            {
+                return match.Groups[1].Value.ToUpperInvariant();
+            }
+        }
+
+        return null;
     }
 
     private static string? ReleaseUrl(JsonElement element, string tag)
@@ -237,15 +405,32 @@ public static class UpdateChecker
     }
 }
 
+/// <summary>A downloadable asset attached to a release.</summary>
+/// <param name="Name">The asset filename as published.</param>
+/// <param name="Url">A validated <c>https://github.com/qusielh/...</c> download URL.</param>
+/// <param name="Size">The declared size in bytes, or zero when GitHub omitted it.</param>
+public sealed record UpdateAsset(string Name, Uri Url, long Size);
+
 /// <summary>A release newer than the running build, ready for the studio banner.</summary>
 /// <param name="Tag">The Git tag, for example <c>v3.0.1</c>.</param>
 /// <param name="Name">The release title, or the tag when the title is empty.</param>
 /// <param name="Url">A validated <c>https://github.com/qusielh/...</c> release page.</param>
 /// <param name="Version">The parsed semantic version.</param>
-public sealed record UpdateRelease(string Tag, string Name, string Url, SemVersion Version)
+/// <param name="Setup">The x64 setup asset, or <c>null</c> when the release has none.</param>
+/// <param name="Checksums">The <c>SHA256SUMS.txt</c> asset, or <c>null</c>.</param>
+public sealed record UpdateRelease(
+    string Tag,
+    string Name,
+    string Url,
+    SemVersion Version,
+    UpdateAsset? Setup = null,
+    UpdateAsset? Checksums = null)
 {
     /// <summary>The normalized version without a leading <c>v</c>.</summary>
     public string DisplayVersion => Version.ToString();
+
+    /// <summary>True when the release can be downloaded and verified in place.</summary>
+    public bool CanInstall => Setup is not null && Checksums is not null;
 }
 
 /// <summary>

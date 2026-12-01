@@ -4,7 +4,9 @@
 param(
     [string] $Configuration = 'Release',
     [string] $OutputDir = (Join-Path $PSScriptRoot 'dist'),
-    [string] $StageDir
+    [string] $StageDir,
+    # Redirect bin/obj so a running launcher cannot lock the release build.
+    [string] $ArtifactsPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,16 +34,40 @@ $app = Join-Path $stage 'app'
 New-Item -ItemType Directory -Path $app -Force | Out-Null
 
 try {
-    dotnet publish $project -c $Configuration --nologo -o $app -p:IncludeSourceRevisionInInformationalVersion=false
+    $publishArgs = @(
+        $project, '-c', $Configuration, '--nologo', '-o', $app,
+        '-p:IncludeSourceRevisionInInformationalVersion=false'
+    )
+    if (-not [string]::IsNullOrWhiteSpace($ArtifactsPath)) {
+        $publishArgs += @('--artifacts-path', $ArtifactsPath)
+    }
+
+    dotnet publish @publishArgs
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish failed with exit code $LASTEXITCODE."
     }
 
     # The voice helper is built separately for x86; the publish target does not pick it up.
+    # A redirected artifacts path uses a layout that depends on the SDK's naming, so find
+    # the newest helper executable instead of guessing one folder name.
     $bin = Join-Path $root "src\SvuSessionsLauncher\bin\$Configuration\net10.0-windows"
-    Get-ChildItem $bin -Filter 'SvuVoiceHelper.*' -File |
-        Where-Object { $_.Extension -ne '.xml' } |
-        Copy-Item -Destination $app -Force
+    if (-not [string]::IsNullOrWhiteSpace($ArtifactsPath)) {
+        $helperRoot = Join-Path $ArtifactsPath 'bin\SvuVoiceHelper'
+        $redirected = Get-ChildItem $helperRoot -Recurse -Filter 'SvuVoiceHelper.exe' -File -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+        if ($redirected) {
+            $bin = $redirected.Directory.FullName
+        }
+    }
+
+    $helper = Get-ChildItem $bin -Filter 'SvuVoiceHelper.*' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Extension -ne '.xml' }
+    if (-not $helper) {
+        throw "SvuVoiceHelper was not found under $bin. Build the solution before packaging."
+    }
+
+    $helper | Copy-Item -Destination $app -Force
 
     # WebView2 ships docs and native loaders for every platform. Keep only what win-x64 uses.
     # Debug symbols are build artifacts; the release is lean and has no use for them.

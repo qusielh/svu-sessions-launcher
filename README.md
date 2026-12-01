@@ -1,6 +1,6 @@
 # SVU Sessions Launcher
 
-**3.0.0-beta.1** — an unofficial Windows client for Syrian Virtual University online sessions.
+**3.0.0-beta.2** — an unofficial Windows client for Syrian Virtual University online sessions.
 
 It replaces the 2017 VB6 launcher with a .NET 10 and WebView2 app. Sign in, browse programmes and
 sessions, join a live session, use chat and the shared screen, and download recordings, in English
@@ -14,9 +14,9 @@ Reports with a log file are welcome in
 
 The [Releases](https://github.com/qusielh/svu-sessions-launcher/releases) page has two assets:
 
-- `SVU-Sessions-Launcher-3.0.0-beta.1-win-x64-setup.exe` — recommended. Per-user install, Start
+- `SVU-Sessions-Launcher-3.0.0-beta.2-win-x64-setup.exe` — recommended. Per-user install, Start
   Menu shortcuts, and an uninstaller.
-- `SVU-Sessions-Launcher-3.0.0-beta.1-win-x64.zip` — portable. Extract it and run
+- `SVU-Sessions-Launcher-3.0.0-beta.2-win-x64.zip` — portable. Extract it and run
   `SvuSessionsLauncher.exe`.
 
 Windows 10 or 11 x64, the .NET 10 Desktop Runtime (x64), and the WebView2 Runtime are required.
@@ -25,7 +25,10 @@ the first two and warns about the rest. The setup is not code-signed, so SmartSc
 first run.
 
 The launcher checks the public release feed once per launch and shows a dismissible banner when a
-newer version exists. It sends no account data and never installs anything by itself.
+newer version exists. It sends no account data. On the installed build, the setup downloads in
+the background and is checked against the release's published SHA256; the banner then offers one
+"Restart and update" click. The portable build keeps a "View release" link. Nothing installs
+without that click.
 
 ## Why it exists
 
@@ -74,7 +77,9 @@ same session history and protocol. Student usernames and avatar initials are blu
   retry, and Range-resume downloads. The last filter choices are remembered.
 - English and Arabic with live switching, light and dark themes, and accent presets.
 - A bounded reconnect loop that keeps the chat open and shows a Retry action instead of closing.
-- A release-feed check that only points at a newer release page.
+- A verified update path: the installed build downloads the next setup in the background, checks
+  its published SHA256, and restarts into it on one click; the portable build links to the
+  release page.
 
 ## Technical
 

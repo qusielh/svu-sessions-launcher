@@ -2,7 +2,9 @@
 # Usage: .\build-installer.ps1
 [CmdletBinding()]
 param(
-    [string] $Configuration = 'Release'
+    [string] $Configuration = 'Release',
+    # Redirect bin/obj so a running launcher cannot lock the release build.
+    [string] $ArtifactsPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,7 +40,16 @@ if (-not $iscc) {
 }
 
 try {
-    & (Join-Path $root 'build-release.ps1') -Configuration $Configuration -OutputDir $outputDir -StageDir $stage
+    $releaseArgs = @{
+        Configuration = $Configuration
+        OutputDir = $outputDir
+        StageDir = $stage
+    }
+    if (-not [string]::IsNullOrWhiteSpace($ArtifactsPath)) {
+        $releaseArgs.ArtifactsPath = $ArtifactsPath
+    }
+
+    & (Join-Path $root 'build-release.ps1') @releaseArgs
     if (-not $?) {
         throw 'build-release.ps1 failed.'
     }

@@ -42,6 +42,13 @@ public static class AppPaths
     /// </summary>
     public static string AvailabilityFile => Path.Combine(LocalDirectory, "availability.json");
 
+    /// <summary>
+    /// Verified setup payloads downloaded by the updater. Local app data, not
+    /// roaming: an interrupted download is rebuildable and must not follow the
+    /// user to another machine.
+    /// </summary>
+    public static string UpdatesDirectory => Ensure(Path.Combine(LocalDirectory, "updates"));
+
     static AppPaths()
     {
         MigrateLegacyCatalog();
