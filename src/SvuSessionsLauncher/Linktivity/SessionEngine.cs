@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
+using SvuSessionsLauncher.Services;
 
 namespace SvuSessionsLauncher.Linktivity;
 
@@ -581,6 +582,7 @@ public sealed class SessionEngine : IDisposable
             string[] fields = SafeStrings(message);
             if (request == Message.Text || request == Message.Data)
             {
+                NoteChatText(fields, false, message.GetRoute());
                 EmitChat(fields, false);
             }
             return;
@@ -666,6 +668,23 @@ public sealed class SessionEngine : IDisposable
         });
     }
 
+    /// <summary>
+    /// Writes a counts-only diagnostic when an inbound chat line looks like the
+    /// S-01 failure. The message text is never logged: the report distinguishes
+    /// literal question marks on the wire from U+FFFD inserted by the UTF-8
+    /// decoder, which is the only fact needed to locate the lossy side.
+    /// </summary>
+    private static void NoteChatText(string[] fields, bool archive, int route)
+    {
+        if (fields.Length <= 3) return;
+
+        ChatTextDiagnostics.ChatTextReport report = ChatTextDiagnostics.Inspect(fields[3]);
+        if (report.Kind == ChatTextDiagnostics.ChatTextKind.Plain) return;
+
+        Log.Write(
+            $"chat text {ChatTextDiagnostics.Describe(report)} source={(archive ? "archive" : "live")} route={route}");
+    }
+
     // MessageArchive.unmarshallChatArchive (ChatApplet.java:501). The archive
     // body is a sequence of "[8-byte gap][complete nested Message]" records: the
     // leading 8 bytes are a prologue, and every nested frame (the archive summary
@@ -692,7 +711,9 @@ public sealed class SessionEngine : IDisposable
                 catch { break; }
 
                 if (child.GetControl() != Message.Chat) continue;
-                EmitChat(SafeStrings(child), true);
+                string[] fields = SafeStrings(child);
+                NoteChatText(fields, true, child.GetRoute());
+                EmitChat(fields, true);
             }
         }
         finally
