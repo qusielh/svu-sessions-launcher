@@ -18,8 +18,15 @@ The launcher is an unofficial student client. It talks to three external systems
 There is no telemetry, analytics, crash-reporting service, or third-party SDK. The only outbound
 traffic is what a user action requires, plus one background release-feed request per launch. That
 request carries the client IP, a `SvuSessionsLauncher/<version>` user agent, and the running
-version; it carries no student account, password, session, or usage data. It is read-only: the
-app never downloads or runs an update. A failure or rate limit is silent.
+version; it carries no student account, password, session, or usage data. A failure or rate limit
+is silent.
+
+When the feed names a newer release, an installed copy downloads that release's setup from the
+GitHub asset URL over HTTPS into `%LOCALAPPDATA%\SVU Sessions Launcher\updates\`. The download
+carries no account data. Nothing runs until the user clicks "Restart and update", and the file
+must match the release's published SHA256 before it is started. A portable copy never downloads
+and keeps a link to the release page. The setup is not code-signed, so the update path trusts
+GitHub TLS plus the published digest, not a signing identity.
 
 ## Data inventory
 
@@ -33,6 +40,7 @@ app never downloads or runs an update. A failure or rate limit is silent.
 | Log | `%APPDATA%\SVU Sessions Launcher\error.log` (+ `.previous.log`) | Sanitized before write |
 | Raw SOAP replies | `%APPDATA%\SVU Sessions Launcher\responses\` | Only during explicit Diagnostics; cleared at start and capped |
 | Downloaded recordings | User-chosen folder, default `Downloads\SVU Sessions` | Plain files; `.part` while downloading |
+| Downloaded update setup | `%LOCALAPPDATA%\SVU Sessions Launcher\updates\<tag>\` | Plain file; accepted only when its size and SHA256 match the release's `SHA256SUMS.txt` |
 | WebView2 profile | Runtime-managed under the app's user data folder | Runtime defaults |
 
 Settings, credentials, the catalog cache, and the availability cache are written to a sibling

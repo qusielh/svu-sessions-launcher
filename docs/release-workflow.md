@@ -9,8 +9,8 @@ apart.
 
 The project uses semantic versioning with a beta suffix:
 
-- `3.0.0-beta.1` — current beta.
-- `3.0.0-beta.2` — next beta with fixes or small features.
+- `3.0.0-beta.1` — the first public beta (published).
+- `3.0.0-beta.2` — the in-place updater and the viewer fix (next beta).
 - `3.0.0` — first stable release.
 - `3.0.1` — patch after stable.
 
@@ -56,6 +56,8 @@ derived value.
 Run this before touching the version:
 
 - [ ] `dotnet build SvuSessionsLauncher.slnx -c Release` is clean (0 warnings, 0 errors).
+- [ ] `dotnet run --project .\tmp\update-harness\UpdateHarness.csproj -c Release --nologo` reports
+      93 checks, 0 failures (or the current count after a deliberate harness change).
 - [ ] The main flows were exercised: sign-in, session list, join, chat, screen share, leave,
       sign-out, downloads open/filter/download/cancel.
 - [ ] English and Arabic both render correctly; the downloads table header and rows share the
@@ -118,6 +120,17 @@ text is now wrong.
 .\build-installer.ps1
 ```
 
+If the launcher is running, its files lock the normal `bin` output. Redirect the build without
+touching the app:
+
+```powershell
+.\build-installer.ps1 -ArtifactsPath (Join-Path $PWD 'tmp\release-artifacts')
+```
+
+`-ArtifactsPath` is passed to `dotnet publish`, and the script looks for the x86
+`SvuVoiceHelper` output under the redirected layout. It is a build convenience, not a packaging
+change: the assets still go to `dist\`.
+
 This is the release path because it produces both assets from one staged build. It:
 
 - runs `build-release.ps1` to publish the launcher framework-dependently for `win-x64`,
@@ -148,6 +161,32 @@ locked file.
 Record both hashes. They go in the release notes and `SHA256SUMS.txt`.
 
 Use `.\build-release.ps1` alone only when you need the portable zip without the installer.
+
+## Update contract
+
+Installed copies adopt a release through the in-app updater, so every publish must keep this
+contract:
+
+- The tag is a newer semantic version than the running build (`v3.0.0-beta.2` beats
+  `3.0.0-beta.1`). A same-version republish never triggers the check; a code change needs a new
+  version.
+- The release has `SVU-Sessions-Launcher-<version>-win-x64-setup.exe` and `SHA256SUMS.txt`.
+  `build-installer.ps1` writes both; `SHA256SUMS.txt` must contain the setup's line in the
+  `SHA256  <hash>  <name>` form. Without both assets the banner stays a "View release" link.
+- The installer keeps the fixed `AppId` (`{139FD741-0EB5-468B-BD78-641B5891DD0E}`) so an upgrade
+  replaces the existing per-user install instead of creating a second one.
+- The installer keeps `CloseApplications=yes`, `RestartApplications=no`, and the `ShouldRelaunch`
+  entry that starts the new build when setup is called with `/RELAUNCH=1`. The updater passes
+  `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELAUNCH=1`.
+- New features and addon files ship inside the same setup's `[Files]` section. Do not invent a
+  second package or a side-by-side updater without a new decision; Inno copies new files and
+  replaces changed ones on upgrade.
+- The setup is not code-signed. The updater trusts GitHub TLS plus the published SHA256, so a
+  release that omits or mismatches `SHA256SUMS.txt` is uninstallable in place by design.
+
+After publishing, verify the feed from an older build: the checker must select the new tag, the
+download must match the published digest, and "Restart and update" must relaunch the new version.
+A local feed can exercise the download path, but the real upgrade needs an installed older build.
 
 ## Step 5 — Verify the artifacts
 
@@ -187,6 +226,9 @@ Check the installer:
       `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{139FD741-0EB5-468B-BD78-641B5891DD0E}_is1`.
 - [ ] A normal interactive install shows the "Before you install" page and creates the Start
       Menu entry.
+- [ ] An upgrade over the previous beta at the same install root replaces the files and updates
+      the uninstall version. A silent run with `/RELAUNCH=1` starts the new build after setup
+      exits.
 - [ ] The installer does not request elevation and does not install runtimes itself.
 
 ## Step 6 — Commit, tag, and push
@@ -306,6 +348,8 @@ gh release edit v3.0.0-beta.1 `
 - [ ] The release is visible: `releases/latest` returns it and the repository sidebar shows it.
       A `404` from the latest endpoint usually means the release is marked prerelease or draft.
 - [ ] The setup and zip download, and their SHA256 values match `SHA256SUMS.txt` and the notes.
+- [ ] The release feed selects the new tag from an older build, and the checker finds both the
+      setup and `SHA256SUMS.txt` for it.
 - [ ] The installer publishes the expected version and does not request elevation.
 - [ ] The extracted zip launches on a machine with only the documented runtimes.
 - [ ] For a same-version refresh, any old asset with the same name was replaced and the notes say

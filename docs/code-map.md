@@ -101,7 +101,7 @@ install can keep serving the previous copy from the WebView2 cache.
 
 | Path | Purpose |
 | --- | --- |
-| `AppPaths.cs` | The single source of truth for settings, log, diagnostic dumps, catalog, and credential paths; migrates the legacy catalog once. |
+| `AppPaths.cs` | The single source of truth for settings, log, diagnostic dumps, catalog, credential, and verified-update paths; migrates the legacy catalog once. |
 | `AppSettings.cs` | Non-secret persisted preferences. Never stores a password. |
 | `CredentialStore.cs` | `ICredentialStore` and the DPAPI current-user implementation. |
 | `Log.cs` | Sanitized, rotating file logger. Strips URL queries and fragments, masks password-shaped values, masks registered account/password values, and removes legacy engine artifacts at startup. |
@@ -109,7 +109,9 @@ install can keep serving the previous copy from the WebView2 cache.
 | `IWebDemoService.cs` | The WebDemo contract and `WebDemoServiceException`. |
 | `SoapWebDemoService.cs` | Live RPC/encoded SOAP 1.1 client; diagnostics-only raw reply dumps. |
 | `CachedWebDemoService.cs` | Local catalog cache with background refresh and one-programme prefetch. |
-| `UpdateChecker.cs` | One unauthenticated GitHub release-feed request, semver parsing and selection, and the release-URL allowlist. |
+| `UpdateChecker.cs` | One unauthenticated GitHub release-feed request, semver parsing and selection, the release-URL allowlist, setup and `SHA256SUMS.txt` asset discovery, asset URL/name policy, and checksum parsing. |
+| `UpdateDownloader.cs` | Verified background download of the setup into local app data: streamed `.part`, 100 MiB cap, feed-size and published-SHA256 checks, rename only on success, and cached reuse. |
+| `UpdateInstaller.cs` | Detects the per-user installed copy from the uninstall key, re-checks the setup digest and updates-root path, and starts the silent install with `/RELAUNCH=1`. |
 | `ISessionConnection.cs` | The narrow session surface the chat/viewer depend on, plus `ViewportFrame`. |
 | `ISessionLauncher.cs` | Session-opening contract and `SessionLaunchException`. |
 | `LinktivitySessionLauncher.cs` | Host derivation, port 443, retry wrapper construction. |
@@ -136,7 +138,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | Path | Purpose |
 | --- | --- |
 | `LoginWindow.xaml` / `.xaml.cs` | Fixed sign-in window; hosts the login page; posts state and receives input. |
-| `MainStudioWindow.xaml` / `.xaml.cs` | Studio window; WebView bridge, resize grips, downloads state, background downloads-projection warm-up, theme/language pushes, update banner projection, navigation guard. |
+| `MainStudioWindow.xaml` / `.xaml.cs` | Studio window; WebView bridge, resize grips, downloads state, background downloads-projection warm-up, theme/language pushes, the update banner projection with background download/progress/retry/install state, navigation guard. |
 | `ChatWindow.xaml` / `.xaml.cs` | Session window; prewarm/reveal, chat/voice/leave actions, connection event relay, language push, a caption forced LTR with flow-relative margins, external-link guard. |
 | `ViewerWindow.xaml` / `.xaml.cs` | Screen-share viewer; BGRA frame copy, Reset/1.25x/1.5x/2x exact broadcast presets, Max as the largest uniform fit, disabled scrollbars with no panning, a manual resize that letterboxes and clears the preset, measured chrome, localized chrome that follows `LanguageChanged` without reopening, independent lifetime. |
 

@@ -195,14 +195,24 @@ memory, then `%LOCALAPPDATA%\SVU Sessions Launcher\catalog.json`, then the servi
 refresh updates the file; a single-programme prefetch warms courses without hammering the server.
 Sessions, today's sessions, trainer checks, and diagnostics always go to the live service.
 
-### Update check
+### Update check and install
 
 `UpdateChecker` reads the public GitHub releases feed once per process, after the studio is
 visible. It sends no token and no account data, uses an 8-second timeout, includes prereleases,
-skips drafts, and compares semantic tags with the assembly's informational version. A newer
-release becomes a dismissible banner in the studio; the banner's action opens only a validated
-project release page in the default browser. There is no download, no installer launch, and no
-silent install, and every failure is silent.
+skips drafts, and compares semantic tags with the assembly's informational version. The newest
+release becomes a dismissible banner. The checker also selects that release's x64 setup and
+`SHA256SUMS.txt`, rejecting unsafe names, wrong-host or mismatched URLs, and setups above
+100 MiB; a release without both valid assets can only open its release page.
+
+An installed copy (the running folder matches the per-user uninstall key) downloads the setup in
+the background into `%LOCALAPPDATA%\SVU Sessions Launcher\updates\<tag>\`. `UpdateDownloader`
+streams it to a `.part` file, enforces the feed size and the cap, checks the published SHA256,
+and renames only after every check passes; a matching file is reused. The banner reports
+progress, then offers "Restart and update". `UpdateInstaller` re-checks the digest and the
+updates-root path, starts setup with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+/CLOSEAPPLICATIONS /RELAUNCH=1`, and the app exits; the installer's `ShouldRelaunch` starts the
+new build after a silent install. A portable copy keeps the release-page link. Every failure is
+silent or shown as Retry; the running build is never modified in place.
 
 ### Settings, credentials, paths
 
