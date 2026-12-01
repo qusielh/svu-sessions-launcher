@@ -47,7 +47,8 @@ If you have limited time, read in this order:
 | `AssemblyInfo.cs` | WPF theme/resource metadata. |
 | `app.manifest` | DPI awareness, supported OS versions, and per-monitor behaviour. |
 | `Themes/Theme.xaml` | Shared WPF brushes, styles, and control templates. |
-| `Theming/ThemeManager.cs` | Parses theme/accent/header/ink settings, builds palettes, applies fonts, broadcasts changes, and holds the 28 whole-look presets (twelve visible in four columns, `forest-dark` appended last). |
+| `Theming/ThemeManager.cs` | Parses theme/accent/header/ink settings, builds palettes, publishes the script-based composite app font once at startup, broadcasts changes, and holds the 28 whole-look presets (twelve visible in four columns, `forest-dark` appended last). |
+| `Theming/ScriptFont.cs` | Loads `SVU Script.CompositeFont`, which resolves Arabic characters to Cairo and every other character to Rubik. |
 
 ### `Assets/` — the web UI
 
@@ -58,7 +59,7 @@ If you have limited time, read in this order:
 | `Assets/studio/index.html`, `studio.css`, `studio.js` | The main studio: session list, filters, appearance panel, downloads table, launch door. The appearance drawer shows twelve presets in four fixed columns; the downloads drawer caches row nodes and skips an unchanged payload. |
 | `Assets/chat/index.html`, `app.css`, `app.js` | The in-session chat, roster, screen-share state, reconnecting state, and composer; language-driven direction, matched composer metrics, and script-based font resolution for English and Arabic usernames. |
 | `Assets/shared/window-resize.js` | Shared left/right/bottom edge and corner hit-testing that posts `resize` actions to the host. |
-| `Assets/Fonts/` | Cairo and Rubik families with their OFL licence files. Cairo is restricted to the Arabic Unicode ranges; Rubik is the Latin face. |
+| `Assets/Fonts/` | Cairo and Rubik families with their OFL licence files, plus `SVU Script.CompositeFont`, which maps the Arabic ranges to Cairo and every other character to Rubik for the native chrome. Cairo is restricted to the Arabic Unicode ranges; Rubik is the Latin face. |
 
 The pages are plain HTML/CSS/JS with no build step and no external CDN. That keeps the release
 lean and means the UI works offline. Each page loads its CSS and JS with a `?v=` query string;

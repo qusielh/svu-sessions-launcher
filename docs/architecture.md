@@ -144,7 +144,18 @@ caption keeps flow-relative margins instead of swapping them by hand.
 Usernames follow the script stack too. `.meta .name`, `.member .m-name`, and `.avatar` list Cairo
 first with its Arabic-only range and Rubik next, so an English username resolves to Rubik and an
 Arabic name to Cairo; `.meta .name` keeps weight 600. The old language-family override made the
-same English username look lighter in Arabic mode (F-034, superseded by F-048/ADR-030). The appearance drawer shows
+same English username look lighter in Arabic mode (F-034, superseded by F-048/ADR-030).
+
+The native chrome uses the same script rule. `Assets/Fonts/SVU Script.CompositeFont` maps the
+Arabic ranges to `./#Cairo` and every other character to `./#Rubik`; `ScriptFont.Create` loads it
+from the bundled font directory, and `ThemeManager.ApplyFont()` publishes that one family to
+`Font.App` at startup. It is not swapped by the UI language and there is no `LanguageChanged`
+subscription. WPF resolves the map per character, so a mixed native string splits at the same
+boundary as the pages, and Bold/SemiBold resolve to the real Cairo/Rubik files. If the composite
+is missing, a system Rubik/Segoe UI stack keeps one face per string. The Arabic range list is
+duplicated in the composite and the three CSS files; change both together.
+
+The appearance drawer shows
 twelve presets in four fixed columns (three full rows) and rebuilds the localized light/dark labels
 when the language changes; the expansion link reveals the rest, which is 28 entries with
 `forest-dark` appended last.

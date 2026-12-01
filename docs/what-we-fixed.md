@@ -44,6 +44,10 @@ were real and the fixes are in this build.
 - **English usernames looked lighter in Arabic.** They inherited Cairo in Arabic mode. Usernames
   now keep weight 600 and follow the script stack, so an English name uses Rubik and an Arabic name
   uses Cairo.
+- **The native window text changed face with the language.** Labels such as `2x` and the chat
+  caption used Cairo in Arabic mode and Rubik in English mode. The native chrome now uses a
+  composite font that resolves each character by script, so the same label keeps its face across
+  a switch.
 - **The theme drawer left a one-tile orphan row** and kept stale light/dark labels after a language
   switch. It now shows twelve presets in four fixed columns and rebuilds the labels live.
 
