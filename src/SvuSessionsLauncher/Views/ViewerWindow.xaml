@@ -188,6 +188,7 @@
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Focusable" Value="False"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
             <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -283,27 +284,32 @@
                                Foreground="{DynamicResource Brush.Text}"/>
                 </StackPanel>
 
-                <!-- Scale presets keep the shared frame's aspect, so the viewport
-                     stays free of letterbox bars at every size. -->
+                <!-- Every preset refers to the broadcast frame's own pixels:
+                     Reset is 1:1, the fixed factors multiply both axes, and
+                     Max is the closest uniform scale that fits the screen. -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal"
                             VerticalAlignment="Center" Margin="14,0,8,0">
                     <RadioButton x:Name="ScaleResetButton"
                                  Style="{StaticResource ScaleChoice}" Content="Reset"
                                  IsChecked="True"
                                  Click="ScaleReset_Click"
-                                 ToolTip="Actual size"/>
-                    <RadioButton x:Name="ScaleDoubleButton"
+                                 ToolTip="Broadcast frame size (1:1)"/>
+                    <RadioButton x:Name="Scale125Button"
+                                 Style="{StaticResource ScaleChoice}" Content="1.25x"
+                                 Click="Scale125_Click"
+                                 ToolTip="1.25x the broadcast frame"/>
+                    <RadioButton x:Name="Scale150Button"
+                                 Style="{StaticResource ScaleChoice}" Content="1.5x"
+                                 Click="Scale150_Click"
+                                 ToolTip="1.5x the broadcast frame"/>
+                    <RadioButton x:Name="Scale200Button"
                                  Style="{StaticResource ScaleChoice}" Content="2x"
-                                 Click="ScaleDouble_Click"
-                                 ToolTip="Double size"/>
-                    <RadioButton x:Name="ScaleTripleButton"
-                                 Style="{StaticResource ScaleChoice}" Content="3x"
-                                 Click="ScaleTriple_Click"
-                                 ToolTip="Triple size"/>
+                                 Click="Scale200_Click"
+                                 ToolTip="2x the broadcast frame"/>
                     <RadioButton x:Name="ScaleMaxButton"
                                  Style="{StaticResource ScaleChoice}" Content="Max"
                                  Click="ScaleMax_Click"
-                                 ToolTip="Largest size that still fits the screen"/>
+                                 ToolTip="Largest size that fits the screen"/>
                 </StackPanel>
 
                 <!-- Session audio + microphone status -->
@@ -359,17 +365,18 @@
             </Grid>
         </Border>
 
-        <!-- Viewer viewport. The image is laid out at its scaled size so the
-             scroll viewer can pan a 2x/3x view that is larger than the window. -->
+        <!-- Viewer viewport. A preset lays the image host out at the broadcast
+             frame times the chosen factor; a manual resize switches to fit mode,
+             where the host fills the viewport and Uniform stretch letterboxes
+             the image. Scrollbars are disabled in both modes: the window is
+             always sized so the whole image is visible, never scrolled. -->
         <Grid Grid.Row="1" Background="Black">
             <ScrollViewer x:Name="ViewportScroll"
                           Background="Black"
-                          HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Disabled"
                           HorizontalContentAlignment="Center"
-                          VerticalContentAlignment="Center"
-                          PanningMode="Both"
-                          SizeChanged="ViewportScroll_SizeChanged">
+                          VerticalContentAlignment="Center">
                 <Grid x:Name="ViewportHost" Background="Black"
                       HorizontalAlignment="Center"
                       VerticalAlignment="Center">

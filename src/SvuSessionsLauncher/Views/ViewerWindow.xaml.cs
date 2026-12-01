@@ -16,9 +16,10 @@ namespace SvuSessionsLauncher.Views;
 
 /// <summary>
 /// Screen-share viewer. It is pure WPF: <see cref="ISessionConnection"/> frames
-/// arrive as raw BGRA pixels, are copied into a writable bitmap, and are scaled
-/// 1x/2x/3x/Max without touching the session transport. Closing it never ends
-/// the session; the chat owns that lifecycle.
+/// arrive as raw BGRA pixels, are copied into a writable bitmap, and are shown
+/// at 1x, 1.25x, 1.5x, or 2x the broadcast frame's own pixels without touching
+/// the session transport. Closing it never ends the session; the chat owns that
+/// lifecycle.
 /// </summary>
 public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
 {
@@ -41,11 +42,12 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
     private readonly object _frameGate = new();
     private bool _allowClose;
     private bool _disposed;
-    private double _scale = 1.0;
-    private double _zoom = 1.0;
-    private double _requestedScale = 1.0;
+    private double _scaleFactor = 1.0;
+    private double _requestedFactor = 1.0;
     private bool _fitToWindow = true;
-    private bool _updatingViewport;
+    private bool _applyingPreset;
+    private double _appliedWindowWidth;
+    private double _appliedWindowHeight;
     private Task? _fadeTask;
 
     public ViewerWindow(ISessionConnection? bridge = null)
@@ -54,11 +56,31 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
         InitializeComponent();
         WindowActivation.Attach(this);
         WindowSizing.ClampToWorkArea(this, MinWidth, MinHeight);
-        SizeChanged += (_, _) =>
+        // A DPI change alters how many DIPs a frame pixel occupies. Re-apply
+        // the current preset so the image stays an exact multiple of the
+        // broadcast's physical pixels on the new monitor. A maximized window
+        // keeps its work-area size; only the image host is recomputed.
+        DpiChanged += (_, _) =>
         {
-            UpdateScaleAvailability();
-            UpdateViewportLayout();
+            if (!_shown || _framePixelWidth <= 0 || _framePixelHeight <= 0)
+            {
+                return;
+            }
+
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                UpdatePresetAvailability();
+                if (_fitToWindow || WindowState != WindowState.Normal)
+                {
+                    UpdateViewportLayout();
+                }
+                else
+                {
+                    ApplyScale(_requestedFactor);
+                }
+            }), DispatcherPriority.Loaded);
         };
+        SizeChanged += OnViewerSizeChanged;
         DataContext = this;
 
         // The microphone is permanently muted. Re-assert it on a timer because
@@ -110,8 +132,9 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
 
         ScaleResetButton.Content = loc["viewer.reset"];
         ScaleResetButton.ToolTip = loc["viewer.resetTip"];
-        ScaleDoubleButton.ToolTip = loc["viewer.doubleTip"];
-        ScaleTripleButton.ToolTip = loc["viewer.tripleTip"];
+        Scale125Button.ToolTip = loc["viewer.scale125Tip"];
+        Scale150Button.ToolTip = loc["viewer.scale150Tip"];
+        Scale200Button.ToolTip = loc["viewer.scale200Tip"];
         ScaleMaxButton.Content = loc["viewer.max"];
         ScaleMaxButton.ToolTip = loc["viewer.maxTip"];
         AudioMuteToggle.ToolTip = loc["viewer.audioTip"];
@@ -119,6 +142,10 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
         MinButton.ToolTip = loc["window.minimize"];
         ApplyMaximizedVisualState(WindowState == WindowState.Maximized);
         UpdateMicTooltip();
+
+        // A disabled preset carries the "does not fit" tooltip, so it must
+        // follow a language change too.
+        UpdatePresetAvailability();
     }
 
     private void OnLanguageChanged()
@@ -210,18 +237,34 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
             _framePixelWidth = width;
             _framePixelHeight = height;
 
-            // Appear only once screen-sharing actually starts, sized to the shared frame so there
-            // are no letterbox bars.
+            // Appear only once screen-sharing actually starts, at the broadcast frame's own
+            // size. Show() materializes the HWND and the layout, so the exact DPI- and
+            // chrome-corrected size can be applied before the first frame is rendered.
             if (!_shown)
             {
                 _shown = true;
                 SizeToFrameProvisional();
                 Show();
-                Dispatcher.BeginInvoke(new Action(SizeToFrameExact), DispatcherPriority.Loaded);
+                UpdateLayout();
+                SizeToFrameExact();
             }
             else if (sizeChanged)
             {
-                Dispatcher.BeginInvoke(new Action(() => ApplyScale(_requestedScale)), DispatcherPriority.Loaded);
+                // The tutor changed the broadcast resolution. Re-evaluate the
+                // presets for the new frame; a fixed preset that no longer
+                // fits falls back to Max, and fit mode simply refits.
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    UpdatePresetAvailability();
+                    if (_fitToWindow)
+                    {
+                        UpdateViewportLayout();
+                    }
+                    else
+                    {
+                        ApplyScale(_requestedFactor);
+                    }
+                }), DispatcherPriority.Loaded);
             }
         }
         catch (Exception)
@@ -259,9 +302,13 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// A best-effort size applied before the window is shown (assumes 1 device
-    /// pixel == 1 DIP). The exact size is corrected for DPI and the window
-    /// chrome once the window is visible.
+    /// Native frame size, clamped to the work area, applied before the window
+    /// is shown. WPF sizes windows in DIPs, so this assumes one device pixel
+    /// equals one DIP; <see cref="SizeToFrameExact"/> corrects for the display
+    /// DPI and the measured chrome as soon as the window has a presentation
+    /// source. The provisional size deliberately does not shrink the frame to
+    /// a percentage of the screen: first appearance and Reset both mean the
+    /// broadcast's own pixels.
     /// </summary>
     private void SizeToFrameProvisional()
     {
@@ -271,68 +318,76 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
         }
 
         var work = SystemParameters.WorkArea;
-        var maxWidth = work.Width * 0.9;
-        var maxHeight = (work.Height - TitleBarHeight) * 0.9;
-        var scale = Math.Min(1.0, Math.Min(maxWidth / _framePixelWidth, maxHeight / _framePixelHeight));
-
-        Width = _framePixelWidth * scale;
-        Height = (_framePixelHeight * scale) + TitleBarHeight;
+        Width = Math.Max(MinWidth, Math.Min(_framePixelWidth, work.Width));
+        Height = Math.Max(MinHeight, Math.Min(_framePixelHeight + TitleBarHeight, work.Height));
     }
 
     /// <summary>
-    /// Sizes the window so the image area matches the shared frame's exact
-    /// aspect (and native pixel size where the frame fits), accounting for the
-    /// display DPI and the title bar / window border. The viewport uses
-    /// <c>Stretch="Uniform"</c>, so matching the aspect removes the black bars.
+    /// First appearance and Reset both show the broadcast at its own pixel
+    /// size (1:1). The image host is laid out in DIPs, so the DPI conversion
+    /// keeps one frame pixel on exactly one physical screen pixel.
     /// </summary>
-    private void SizeToFrameExact() => ApplyScale(1.0);
-
-    private void ScaleReset_Click(object sender, RoutedEventArgs e)
+    private void SizeToFrameExact()
     {
         ScaleResetButton.IsChecked = true;
         ApplyScale(1.0);
     }
 
-    private void ScaleDouble_Click(object sender, RoutedEventArgs e)
-    {
-        ScaleDoubleButton.IsChecked = true;
-        ApplyScale(2.0);
-    }
+    private void ScaleReset_Click(object sender, RoutedEventArgs e) => SelectScale(ScaleResetButton, 1.0);
 
-    private void ScaleTriple_Click(object sender, RoutedEventArgs e)
-    {
-        ScaleTripleButton.IsChecked = true;
-        ApplyScale(3.0);
-    }
+    private void Scale125_Click(object sender, RoutedEventArgs e) => SelectScale(Scale125Button, 1.25);
 
-    private void ScaleMax_Click(object sender, RoutedEventArgs e)
+    private void Scale150_Click(object sender, RoutedEventArgs e) => SelectScale(Scale150Button, 1.5);
+
+    private void Scale200_Click(object sender, RoutedEventArgs e) => SelectScale(Scale200Button, 2.0);
+
+    private void ScaleMax_Click(object sender, RoutedEventArgs e) =>
+        SelectScale(ScaleMaxButton, double.PositiveInfinity);
+
+    /// <summary>Marks one preset and applies its frame factor.</summary>
+    private void SelectScale(RadioButton button, double factor)
     {
-        ScaleMaxButton.IsChecked = true;
-        ApplyScale(double.PositiveInfinity);
+        if (!button.IsEnabled)
+        {
+            return;
+        }
+
+        button.IsChecked = true;
+        ApplyScale(factor);
     }
 
     /// <summary>
-    /// Applies a scale preset. Reset (1x) always fits the whole broadcast inside
-    /// the work area at 1x or the largest scale the screen allows, with no
-    /// scrollbars. 2x/3x keep the window at the largest comfortable size and
-    /// zoom the image inside it, with scrollbars only then for panning. This
-    /// keeps those presets useful even when the shared frame is already close
-    /// to screen size.
+    /// Applies a preset against the broadcast frame's pixels. Reset is 1:1,
+    /// 1.25x/1.5x/2x multiply both axes exactly, and Max is the largest
+    /// uniform scale whose image plus the title bar fits the work area. A
+    /// fixed preset that cannot fit is disabled in the UI; if it is reached
+    /// anyway, Max takes over. When even 1:1 cannot fit, Reset keeps the
+    /// whole frame visible at the largest fitting scale instead of clipping
+    /// it or adding scrollbars.
     /// </summary>
-    private void ApplyScale(double requestedScale)
+    private void ApplyScale(double requestedFactor)
     {
-        // A scale preset replaces the window geometry outright, so finish any
+        // A preset replaces the window geometry outright, so finish any
         // active fade before measuring.
         if (!WindowAnimator.TryCancelForResize(this))
         {
             return;
         }
 
-        var maxScale = GetMaxScale();
-        if (maxScale <= 0)
+        if (_framePixelWidth <= 0 || _framePixelHeight <= 0)
         {
             return;
         }
+
+        if (double.IsNaN(requestedFactor) || requestedFactor <= 0)
+        {
+            return;
+        }
+
+        // The size change below is ours. Without this guard the SizeChanged
+        // handler sees the intermediate layout size, treats it as a manual
+        // resize, and clears the preset that was just selected.
+        _applyingPreset = true;
 
         if (WindowState != WindowState.Normal)
         {
@@ -343,52 +398,196 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
         var imageWidth = _framePixelWidth / (dpi.DpiScaleX <= 0 ? 1.0 : dpi.DpiScaleX);
         var imageHeight = _framePixelHeight / (dpi.DpiScaleY <= 0 ? 1.0 : dpi.DpiScaleY);
         var (chromeWidth, chromeHeight) = MeasureChrome();
+        var work = SystemParameters.WorkArea;
 
-        var fits = double.IsPositiveInfinity(requestedScale) || requestedScale <= maxScale + 0.001;
-        var windowScale = fits
-            ? (double.IsPositiveInfinity(requestedScale) ? maxScale : Math.Max(0.1, requestedScale))
-            : maxScale;
+        _requestedFactor = requestedFactor;
+        var factor = ResolveFactor(
+            requestedFactor, imageWidth, imageHeight, chromeWidth, chromeHeight, work);
 
-        // Reset means "show the whole broadcast", not "force native pixels".
-        // When the frame is larger than the screen, 1x therefore scales the
-        // window down to the fit limit and lets the viewport fill it, instead
-        // of opening a native-size image inside a smaller window and adding a
-        // scrollbar on each axis.
-        var fitToWindow = fits || requestedScale <= 1.0 + 0.001;
-        var zoom = fitToWindow ? 1.0 : Math.Max(1.0, requestedScale);
+        // Ceiling keeps a fractional DIP size from becoming a one-pixel
+        // overflow. The window never exceeds the work area: presets that do
+        // not fit are disabled, and Max is computed from this same bound.
+        var newWidth = Math.Max(MinWidth, Math.Min(
+            Math.Ceiling(imageWidth * factor + chromeWidth), work.Width));
+        var newHeight = Math.Max(MinHeight, Math.Min(
+            Math.Ceiling(imageHeight * factor + TitleBarHeight + chromeHeight), work.Height));
 
-        _requestedScale = requestedScale;
-        _scale = Math.Max(0.1, windowScale);
-        _zoom = zoom;
-        _fitToWindow = fitToWindow;
+        _scaleFactor = factor;
+        _fitToWindow = false;
+        _appliedWindowWidth = newWidth;
+        _appliedWindowHeight = newHeight;
 
-        ViewportScroll.HorizontalScrollBarVisibility = fitToWindow
-            ? ScrollBarVisibility.Disabled
-            : ScrollBarVisibility.Auto;
-        ViewportScroll.VerticalScrollBarVisibility = fitToWindow
-            ? ScrollBarVisibility.Disabled
-            : ScrollBarVisibility.Auto;
-
-        var newWidth = Math.Round(imageWidth * _scale + chromeWidth);
-        var newHeight = Math.Round(imageHeight * _scale + TitleBarHeight + chromeHeight);
         var centreX = Left + ActualWidth / 2;
         var centreY = Top + ActualHeight / 2;
-
-        var work = SystemParameters.WorkArea;
         Width = newWidth;
         Height = newHeight;
         Left = Math.Max(work.Left, Math.Min(work.Right - newWidth, centreX - newWidth / 2));
         Top = Math.Max(work.Top, Math.Min(work.Bottom - newHeight, centreY - newHeight / 2));
 
         UpdateViewportLayout();
-        UpdateScaleAvailability();
+        UpdatePresetAvailability();
+
+        // Release the guard only after the layout caused by this preset has
+        // settled. A later user resize is then free to switch to fit mode.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            _applyingPreset = false;
+            UpdatePresetAvailability();
+        }), DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// The exact factor to lay the image out at. Max is computed from the
+    /// available width and height independently, then the smaller one is
+    /// used, so the broadcast's pixel ratio is preserved at the closest size
+    /// that fits. A fixed preset that does not fit falls back to Max.
+    /// </summary>
+    private double ResolveFactor(
+        double requestedFactor,
+        double imageWidth,
+        double imageHeight,
+        double chromeWidth,
+        double chromeHeight,
+        Rect work)
+    {
+        if (double.IsPositiveInfinity(requestedFactor))
+        {
+            return GetMaxScale(imageWidth, imageHeight, chromeWidth, chromeHeight, work);
+        }
+
+        if (Fits(requestedFactor, imageWidth, imageHeight, chromeWidth, chromeHeight, work))
+        {
+            return requestedFactor;
+        }
+
+        if (requestedFactor > 1.0 + 0.001)
+        {
+            _requestedFactor = double.PositiveInfinity;
+            ScaleMaxButton.IsChecked = true;
+            return GetMaxScale(imageWidth, imageHeight, chromeWidth, chromeHeight, work);
+        }
+
+        // 1:1 plus the title bar is taller than this screen. Keeping the
+        // Reset selection and showing the whole frame at the largest fitting
+        // scale is the only no-scroll, no-clip option.
+        return GetMaxScale(imageWidth, imageHeight, chromeWidth, chromeHeight, work);
+    }
+
+    private static bool Fits(
+        double factor,
+        double imageWidth,
+        double imageHeight,
+        double chromeWidth,
+        double chromeHeight,
+        Rect work) =>
+        imageWidth * factor + chromeWidth <= work.Width + 0.5
+        && imageHeight * factor + TitleBarHeight + chromeHeight <= work.Height + 0.5;
+
+    private static double GetMaxScale(
+        double imageWidth,
+        double imageHeight,
+        double chromeWidth,
+        double chromeHeight,
+        Rect work)
+    {
+        if (imageWidth <= 0 || imageHeight <= 0)
+        {
+            return 1.0;
+        }
+
+        var widthScale = (work.Width - chromeWidth) / imageWidth;
+        var heightScale = (work.Height - TitleBarHeight - chromeHeight) / imageHeight;
+        return Math.Max(0.05, Math.Min(widthScale, heightScale));
+    }
+
+    /// <summary>
+    /// Enables the fixed presets that fit the work area with the title bar
+    /// included. Max and Reset stay available: Max is the largest fitting
+    /// scale, and Reset falls back to that same scale when 1:1 cannot fit.
+    /// </summary>
+    private void UpdatePresetAvailability()
+    {
+        if (_framePixelWidth <= 0 || _framePixelHeight <= 0)
+        {
+            return;
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var imageWidth = _framePixelWidth / (dpi.DpiScaleX <= 0 ? 1.0 : dpi.DpiScaleX);
+        var imageHeight = _framePixelHeight / (dpi.DpiScaleY <= 0 ? 1.0 : dpi.DpiScaleY);
+        var (chromeWidth, chromeHeight) = MeasureChrome();
+        var work = SystemParameters.WorkArea;
+
+        UpdatePresetButton(Scale125Button, 1.25, "viewer.scale125Tip",
+            imageWidth, imageHeight, chromeWidth, chromeHeight, work);
+        UpdatePresetButton(Scale150Button, 1.5, "viewer.scale150Tip",
+            imageWidth, imageHeight, chromeWidth, chromeHeight, work);
+        UpdatePresetButton(Scale200Button, 2.0, "viewer.scale200Tip",
+            imageWidth, imageHeight, chromeWidth, chromeHeight, work);
+        ScaleResetButton.IsEnabled = true;
+        ScaleMaxButton.IsEnabled = true;
+    }
+
+    private void UpdatePresetButton(
+        RadioButton button,
+        double factor,
+        string tipKey,
+        double imageWidth,
+        double imageHeight,
+        double chromeWidth,
+        double chromeHeight,
+        Rect work)
+    {
+        bool fits = Fits(factor, imageWidth, imageHeight, chromeWidth, chromeHeight, work);
+        button.IsEnabled = fits;
+        button.ToolTip = Loc.Instance[fits ? tipKey : "viewer.scaleTooLarge"];
+    }
+
+    /// <summary>
+    /// A user resize switches to fit mode: the image fills the viewport while
+    /// keeping its own pixel ratio, so black bars appear when the window ratio
+    /// differs. The presets are cleared because they always refer to the
+    /// broadcast, not to the current window. A preset-sized change is ours and
+    /// must not switch modes.
+    /// </summary>
+    private void OnViewerSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_framePixelWidth <= 0 || _framePixelHeight <= 0)
+        {
+            return;
+        }
+
+        if (_applyingPreset)
+        {
+            return;
+        }
+
+        if (!_fitToWindow
+            && Math.Abs(e.NewSize.Width - _appliedWindowWidth) < 1.5
+            && Math.Abs(e.NewSize.Height - _appliedWindowHeight) < 1.5)
+        {
+            return;
+        }
+
+        _fitToWindow = true;
+        ClearScaleSelection();
+        UpdateViewportLayout();
+    }
+
+    private void ClearScaleSelection()
+    {
+        ScaleResetButton.IsChecked = false;
+        Scale125Button.IsChecked = false;
+        Scale150Button.IsChecked = false;
+        Scale200Button.IsChecked = false;
+        ScaleMaxButton.IsChecked = false;
     }
 
     /// <summary>
     /// Outer size minus the client grid. Both sides must be measured before the
-    /// difference means anything: on the first Loaded callback the window can
-    /// already have its provisional width while the content grid is still 0,
-    /// which made the whole window look like chrome and collapsed the fit scale.
+    /// difference means anything: on the first reveal the window can already
+    /// have its provisional width while the content grid is still 0, which
+    /// makes the whole window look like chrome.
     /// </summary>
     private (double Width, double Height) MeasureChrome()
     {
@@ -403,7 +602,7 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
     /// <summary>
     /// Chrome arithmetic, separate from the WPF read so the unmeasured case is
     /// testable. A zero content size means layout has not happened yet; treating
-    /// the whole provisional window as chrome collapsed the fit scale.
+    /// the whole provisional window as chrome inflates the requested size.
     /// </summary>
     private static (double Width, double Height) ComputeChrome(
         double windowWidth,
@@ -422,111 +621,51 @@ public partial class ViewerWindow : Window, INotifyPropertyChanged, IDisposable
     }
 
     /// <summary>
-    /// Lays the image out at either the viewport size (fit) or its zoomed pixel
-    /// size. The scroll viewer supplies panning and scrollbars when the zoomed
-    /// image is larger than the window.
+    /// Lays the image host out at the broadcast's exact scaled pixel size in
+    /// preset mode, or at the viewport size in fit mode. The image uses
+    /// <c>Stretch="Uniform"</c>, so fit mode keeps the broadcast ratio and
+    /// letterboxes instead of distorting it. No mode ever needs a scrollbar.
     /// </summary>
     private void UpdateViewportLayout()
     {
-        if (_updatingViewport || _framePixelWidth <= 0 || _framePixelHeight <= 0)
+        if (_framePixelWidth <= 0 || _framePixelHeight <= 0)
         {
             return;
-        }
-
-        var viewportWidth = ViewportScroll.ViewportWidth;
-        var viewportHeight = ViewportScroll.ViewportHeight;
-        if (viewportWidth <= 0 || viewportHeight <= 0)
-        {
-            viewportWidth = ViewportScroll.ActualWidth;
-            viewportHeight = ViewportScroll.ActualHeight;
-        }
-
-        if (viewportWidth <= 0 || viewportHeight <= 0)
-        {
-            return;
-        }
-
-        _updatingViewport = true;
-        try
-        {
-            if (_fitToWindow)
-            {
-                ViewportHost.Width = viewportWidth;
-                ViewportHost.Height = viewportHeight;
-            }
-            else
-            {
-                var dpi = VisualTreeHelper.GetDpi(this);
-                var imageWidth = _framePixelWidth / (dpi.DpiScaleX <= 0 ? 1.0 : dpi.DpiScaleX);
-                var imageHeight = _framePixelHeight / (dpi.DpiScaleY <= 0 ? 1.0 : dpi.DpiScaleY);
-                ViewportHost.Width = Math.Max(1, imageWidth * _zoom);
-                ViewportHost.Height = Math.Max(1, imageHeight * _zoom);
-            }
-
-            ViewportImage.Width = double.NaN;
-            ViewportImage.Height = double.NaN;
-        }
-        finally
-        {
-            _updatingViewport = false;
-        }
-
-        Dispatcher.BeginInvoke(new Action(CenterViewport), DispatcherPriority.Loaded);
-    }
-
-    private void CenterViewport()
-    {
-        if (_fitToWindow)
-        {
-            return;
-        }
-
-        var x = Math.Max(0, (ViewportHost.Width - ViewportScroll.ViewportWidth) / 2);
-        var y = Math.Max(0, (ViewportHost.Height - ViewportScroll.ViewportHeight) / 2);
-        ViewportScroll.ScrollToHorizontalOffset(x);
-        ViewportScroll.ScrollToVerticalOffset(y);
-    }
-
-    private void ViewportScroll_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        if (_fitToWindow)
-        {
-            UpdateViewportLayout();
-        }
-    }
-
-    private double GetMaxScale()
-    {
-        if (_framePixelWidth <= 0 || _framePixelHeight <= 0 || Content is not FrameworkElement)
-        {
-            return 0;
         }
 
         var dpi = VisualTreeHelper.GetDpi(this);
         var imageWidth = _framePixelWidth / (dpi.DpiScaleX <= 0 ? 1.0 : dpi.DpiScaleX);
         var imageHeight = _framePixelHeight / (dpi.DpiScaleY <= 0 ? 1.0 : dpi.DpiScaleY);
 
-        var (chromeWidth, chromeHeight) = MeasureChrome();
-        var work = SystemParameters.WorkArea;
-        var maxScale = Math.Min(
-            (work.Width * 0.9 - chromeWidth) / imageWidth,
-            ((work.Height - TitleBarHeight) * 0.9 - chromeHeight) / imageHeight);
-
-        return Math.Max(0.1, maxScale);
-    }
-
-    private void UpdateScaleAvailability()
-    {
-        var maxScale = GetMaxScale();
-        if (maxScale <= 0)
+        if (_fitToWindow)
         {
-            return;
+            // ActualWidth/Height are the arranged viewport and are already
+            // current when SizeChanged fires; ViewportHeight can still carry
+            // the previous layout's value at that moment.
+            var viewportWidth = ViewportScroll.ActualWidth;
+            var viewportHeight = ViewportScroll.ActualHeight;
+            if (viewportWidth <= 0 || viewportHeight <= 0)
+            {
+                viewportWidth = ViewportScroll.ViewportWidth;
+                viewportHeight = ViewportScroll.ViewportHeight;
+            }
+
+            if (viewportWidth <= 0 || viewportHeight <= 0)
+            {
+                return;
+            }
+
+            ViewportHost.Width = viewportWidth;
+            ViewportHost.Height = viewportHeight;
+        }
+        else
+        {
+            ViewportHost.Width = Math.Max(1, imageWidth * _scaleFactor);
+            ViewportHost.Height = Math.Max(1, imageHeight * _scaleFactor);
         }
 
-        // 2x/3x are always usable: when the scaled window would not fit, the
-        // view zooms inside the largest window and the scroll viewer pans it.
-        ScaleDoubleButton.IsEnabled = true;
-        ScaleTripleButton.IsEnabled = true;
+        ViewportImage.Width = double.NaN;
+        ViewportImage.Height = double.NaN;
     }
 
     private void AudioMuteToggle_Click(object sender, RoutedEventArgs e)

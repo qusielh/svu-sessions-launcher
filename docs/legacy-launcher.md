@@ -87,9 +87,11 @@ normal part of using the client, not an edge case.
 
 **Rebuild.** The studio is a resizable WPF window with `WindowResizer` handling every edge and
 corner. The web layout is fluid, and the shared column tracks keep the session table aligned
-at any width. `app.manifest` declares per-monitor DPI awareness. The viewer adds Reset, 2x, 3x,
-and Max presets and can be enlarged independently of the chat. The scaling stays in the viewer,
-so the desktop and the other windows are left alone.
+at any width. `app.manifest` declares per-monitor DPI awareness. The viewer adds Reset, 1.25x,
+1.5x, 2x, and Max presets and can be enlarged independently of the chat: the fixed presets are
+exact multiples of the broadcast's own pixels, Max is the largest uniform fit on the screen, and
+no mode scrolls. The scaling stays in the viewer, so the desktop and the other windows are left
+alone.
 
 ### 3. Arabic was bolted on
 

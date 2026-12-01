@@ -99,14 +99,20 @@ to prewarm at dispatcher idle. Closing the studio closes the chat, so the app ne
 orphaned session behind.
 
 The viewer is independent: it appears when the first screen-share frame arrives, hides when
-sharing stops, and reappears when a new share starts. Closing it does not end the session. Reset
-and Max mean "fit the whole broadcast inside the work area" and disable both scrollbars, even
-when the frame is larger than the screen; 2x and 3x keep the window inside the work area and pan a
-larger image instead. The fit size subtracts measured chrome only: `MeasureChrome` returns zero
-until both the window and the content grid are measured, because an unmeasured grid makes the
-whole window look like chrome. The viewer chrome strings resolve through `Loc` and refresh on
-`Loc.LanguageChanged` without reopening a live share; the caption stays LTR so the window controls
-keep their side.
+sharing stops, and reappears when a new share starts. Closing it does not end the session. Every
+preset is a property of the broadcast, not of the current window: Reset is the broadcast's 1:1
+pixels, 1.25x/1.5x/2x multiply both axes exactly, and Max is the largest uniform scale that keeps
+the broadcast ratio and fits the work area with the title bar included. The window is sized to
+the scaled frame plus the measured chrome; a fixed preset that cannot fit is disabled with a
+localized tooltip, Max stays available, and Reset falls back to the Max scale when even 1:1 cannot
+fit. Both scrollbars are `Disabled` and no mode pans or scrolls. A manual resize switches to fit
+mode: the image fills the viewport with `Uniform` stretch, letterboxes when the window ratio
+differs, and clears the preset; the next preset applies the broadcast factor again. The
+`_applyingPreset` guard keeps the viewer's own size change from being mistaken for a manual
+resize. `MeasureChrome` returns zero until both the window and the content grid are measured,
+because an unmeasured grid makes the whole window look like chrome. The viewer chrome strings
+resolve through `Loc` and refresh on `Loc.LanguageChanged` without reopening a live share; the
+caption stays LTR so the window controls keep their side.
 
 ## UI surfaces and the bridge
 

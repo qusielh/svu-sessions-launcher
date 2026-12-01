@@ -138,7 +138,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | `LoginWindow.xaml` / `.xaml.cs` | Fixed sign-in window; hosts the login page; posts state and receives input. |
 | `MainStudioWindow.xaml` / `.xaml.cs` | Studio window; WebView bridge, resize grips, downloads state, background downloads-projection warm-up, theme/language pushes, update banner projection, navigation guard. |
 | `ChatWindow.xaml` / `.xaml.cs` | Session window; prewarm/reveal, chat/voice/leave actions, connection event relay, language push, a caption forced LTR with flow-relative margins, external-link guard. |
-| `ViewerWindow.xaml` / `.xaml.cs` | Screen-share viewer; BGRA frame copy, Reset/Max fit-to-broadcast with no scrollbars, 2x/3x panning, measured chrome, localized chrome that follows `LanguageChanged` without reopening, independent lifetime. |
+| `ViewerWindow.xaml` / `.xaml.cs` | Screen-share viewer; BGRA frame copy, Reset/1.25x/1.5x/2x exact broadcast presets, Max as the largest uniform fit, disabled scrollbars with no panning, a manual resize that letterboxes and clears the preset, measured chrome, localized chrome that follows `LanguageChanged` without reopening, independent lifetime. |
 
 ## `src/SvuVoiceHelper` — 32-bit audio helper
 

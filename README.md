@@ -68,8 +68,8 @@ same session history and protocol. Student usernames and avatar initials are blu
 ## What it does
 
 - Sign in, browse programmes, courses, and sessions, then join in-process.
-- Session roster, chat, shared-screen viewer with Reset/2x/3x/Max zoom, and tutor audio with mute
-  and 0–300% volume.
+- Session roster, chat, shared-screen viewer with Reset/1.25x/1.5x/2x/Max zoom, and tutor audio
+  with mute and 0–300% volume.
 - Recordings in the app: term → programme → course → tutor → class, then queue, progress, cancel,
   retry, and Range-resume downloads. The last filter choices are remembered.
 - English and Arabic with live switching, light and dark themes, and accent presets.
