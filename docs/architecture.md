@@ -152,8 +152,10 @@ from the bundled font directory, and `ThemeManager.ApplyFont()` publishes that o
 `Font.App` at startup. It is not swapped by the UI language and there is no `LanguageChanged`
 subscription. WPF resolves the map per character, so a mixed native string splits at the same
 boundary as the pages, and Bold/SemiBold resolve to the real Cairo/Rubik files. If the composite
-is missing, a system Rubik/Segoe UI stack keeps one face per string. The Arabic range list is
-duplicated in the composite and the three CSS files; change both together.
+is missing, a system Rubik/Segoe UI stack keeps one face per string. Every native window root
+that draws text sets `Font.App`; the viewer scale labels inherit it rather than the system font.
+The Arabic range list is duplicated in the composite and the three CSS files; change both
+together.
 
 The appearance drawer shows
 twelve presets in four fixed columns (three full rows) and rebuilds the localized light/dark labels

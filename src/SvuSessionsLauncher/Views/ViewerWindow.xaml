@@ -12,6 +12,7 @@
         WindowStyle="None"
         ResizeMode="CanResize"
         FlowDirection="LeftToRight"
+        FontFamily="{DynamicResource Font.App}"
         Background="{DynamicResource Brush.Background}">
 
     <!-- A single, standard-height title bar drawn by us (WindowChrome) instead
