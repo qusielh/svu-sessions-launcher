@@ -1209,12 +1209,16 @@ h2 {
 .ticket-date {
     grid-column: 5;
     font-size: 13px;
+    /* Keep the visible gap to the status column constant when the localized
+       date is longer (Arabic month names). The extra width opens toward the
+       flexible tutor column instead of eating the status gap. */
+    text-align: end;
 }
 
-html[data-lang="ar"] .ticket-tutor,
-html[data-lang="ar"] .ticket-date {
-    font-weight: 600;
-}
+/* Weight stays 400 in both languages. A former `html[data-lang="ar"]`
+   override set 600; because Cairo resolves for Arabic in both modes, that
+   made the same Arabic name and date visibly heavier and taller only in the
+   Arabic UI. Typography follows the script stack, not the UI language. */
 
 .ticket-status {
     grid-column: 6;
