@@ -146,6 +146,13 @@ public sealed class SessionEngine : IDisposable
     public event Action? ChatArchiveCompleted;
 
     public event Action<byte[]>? ViewportReceived;
+
+    /// <summary>
+    /// Raised when the host stops a selected-peer share with a <c>0/3011</c>
+    /// command. The share stream's own stop frame remains the normal path; this
+    /// covers a host that stops the control before the stream sends one.
+    /// </summary>
+    public event Action? ViewerStopRequested;
     public event Action<byte[]>? VoiceFrameReceived;
     public event Action<string>? VoiceEndpointReceived;
     public event Action<string>? Failed;
@@ -347,18 +354,7 @@ public sealed class SessionEngine : IDisposable
     {
         if (index == Messages.ControlIndexViewer)
         {
-            // ViewerApplet reply is ONLY the bare control=3 request=0 [03]
-            // (UPDATE_REQUEST). Verified against a working vendor trace: after the
-            // server's 8/2001 index=3 the vendor's ViewerApplet.doCommand sends
-            // just "ctrl=3 req=0 body=03" and the server then streams the viewport
-            // CHAIN + pixel frames. The vendor never answers index 3 with its own
-            // control=6 request=2001 -- sending that (as we used to) suppresses the
-            // stream. De-duplicate: only the first ask pulls the channel.
-            if (!_viewerStarted)
-            {
-                _viewerStarted = true;
-                RequestViewportFrame();
-            }
+            StartViewer();
         }
         else if (index == Messages.ControlIndexVoice)
         {
@@ -376,6 +372,21 @@ public sealed class SessionEngine : IDisposable
             // Any other index: mirror the vendor's generic CONTROL_START ack.
             SendControlStart(connection, index);
         }
+    }
+
+    // ViewerApplet reply is ONLY the bare control=3 request=0 [03]
+    // (UPDATE_REQUEST). Verified against a working vendor trace: after the
+    // server's 8/2001 index=3 the vendor's ViewerApplet.doCommand sends
+    // just "ctrl=3 req=0 body=03" and the server then streams the viewport
+    // CHAIN + pixel frames. The vendor never answers index 3 with its own
+    // control=6 request=2001 -- sending that (as we used to) suppresses the
+    // stream. De-duplicate: only the first ask pulls the channel. The 0/3011
+    // "ViewportApplet"/"Start" command takes the same path.
+    private void StartViewer()
+    {
+        if (_viewerStarted) return;
+        _viewerStarted = true;
+        RequestViewportFrame();
     }
 
     // Opens the listen-only voice channel with the vendor's announce frame only.
@@ -541,6 +552,49 @@ public sealed class SessionEngine : IDisposable
             return;
         }
 
+        // Control-response and control-command frames share control 0 with the
+        // roster block below. They must be handled first, or the roster block's
+        // unconditional return swallows them; the parser fixtures cover both.
+        // 0/3010 ACCEPT_CONTROL is [u16 index][u16 accepted]. The vendor loads
+        // the control at that index when accepted (ExtensionApplet case 3010 ->
+        // AppletManager 109). Index 2 is the voice applet, so record the same
+        // lifecycle as 2001/2002/3009; the icon still never follows this frame.
+        // Other indices are ignored until a capture shows the viewer form.
+        if (control == Messages.ControlManager && request == Messages.RequestAcceptControl)
+        {
+            int index = message.BufferLength >= 2 ? BufferConversion.BytesToInt(message.Buffer!, 0, 2) : -1;
+            int value = message.BufferLength >= 4 ? BufferConversion.BytesToInt(message.Buffer!, 2, 2) : 0;
+            NoteVoiceControl(message.GetRoute(), index, value != 0);
+            return;
+        }
+
+        if (control == Messages.ControlManager && request == Messages.RequestControlCommand)
+        {
+            // The vendor sends {applet, action, filter, "."} when a host starts
+            // or stops a share for selected peers. Without this branch the
+            // share starts only if a separate 8/2001 index 3 also arrives.
+            string[] fields = SafeStrings(message);
+            if (fields.Length >= 2 && string.Equals(fields[0], "ViewportApplet", StringComparison.Ordinal))
+            {
+                if (string.Equals(fields[1], "Start", StringComparison.OrdinalIgnoreCase))
+                {
+                    StartViewer();
+                }
+                else if (string.Equals(fields[1], "Stop", StringComparison.OrdinalIgnoreCase))
+                {
+                    // The stream's own stop frame remains the normal path; this
+                    // covers a host that stops before sending one.
+                    _viewerStarted = false;
+                    ViewerStopRequested?.Invoke();
+                }
+                else
+                {
+                    Log.Write($"viewer command ignored action={fields[1]}");
+                }
+            }
+            return;
+        }
+
         if (control == Message.Manager)
         {
             if (request == 3000 || request == 3001 || request == 3004 || request == 4004)
@@ -619,12 +673,19 @@ public sealed class SessionEngine : IDisposable
             try
             {
                 byte[] frame = message.ReadAll();
-                if (frame.Length > 0)
+                if (frame.Length > 0 && TryReadVoiceSender(frame, out string sender))
                 {
                     VoiceFrameReceived?.Invoke(frame);
                     // The frame also names its sender, which is how the vendor lights
                     // the speaker's mic icon (no server push for "talking").
-                    MarkTalking(ExtractVoiceSender(frame));
+                    MarkTalking(sender);
+                }
+                else
+                {
+                    // Malformed frames must never reach the decoder: the helper's
+                    // bare-payload fallback would otherwise hand the bytes to the
+                    // codec. Record only the length; frame content is never logged.
+                    Log.Write($"voice frame dropped len={frame.Length}");
                 }
             }
             catch (Exception exception)
@@ -653,13 +714,10 @@ public sealed class SessionEngine : IDisposable
             return;
         }
 
-        // Control-channel handshake. The vendor routes these through AppletManager
-        // (PeersStubApplet.process): ENABLE_CONTROL (control=8/req=3009) and
-        // ACCEPT_CONTROL (control=0/req=3010) carry [u16 index][u16 on]; the
-        // CONTROL_COMMAND (control=0/req=3011) payload[0] names the applet the
-        // server wants started (e.g. "ViewportApplet").
-        if ((control == Messages.ControlGroup && request == Messages.RequestEnableControl)
-            || (control == Messages.ControlManager && request == Messages.RequestAcceptControl))
+        // Control-channel handshake. ENABLE_CONTROL (control=8/req=3009) carries
+        // [u16 index][u16 on]. ACCEPT_CONTROL (0/3010) and CONTROL_COMMAND
+        // (0/3011) share control 0 with the roster block and are handled above.
+        if (control == Messages.ControlGroup && request == Messages.RequestEnableControl)
         {
             int index = message.BufferLength >= 2 ? BufferConversion.BytesToInt(message.Buffer!, 0, 2) : -1;
             int value = message.BufferLength >= 4 ? BufferConversion.BytesToInt(message.Buffer!, 2, 2) : 0;
@@ -769,25 +827,36 @@ public sealed class SessionEngine : IDisposable
     }
 
     /// <summary>
-    /// Reads the sender node id out of a voice frame. Layout (verified against
-    /// live frames): <c>[u16 count=1][u16 strLen][node (strLen-5 ASCII chars)][NUL][em]</c>.
-    /// The node string is exactly the peer's roster <c>Connection</c> value.
+    /// Validates a signed voice frame and reads the sender node id. Layout
+    /// (verified against live frames): <c>[u16 count=1][u16 strLen][node][NUL][em]</c>,
+    /// where <c>em</c> starts with the <c>10 04</c> magic and carries the fixed
+    /// 261-byte body the TrueSpeech decoder expects. The node string is exactly
+    /// the peer's roster <c>Connection</c> value. A frame that fails these checks
+    /// is not a voice frame, so the caller drops it instead of handing bare bytes
+    /// to the decoder (R-07).
     /// </summary>
-    private static string ExtractVoiceSender(byte[] frame)
+    private static bool TryReadVoiceSender(byte[] frame, out string sender)
     {
-        if (frame.Length < 8) return "";
+        sender = "";
+        if (frame.Length < 8) return false;
 
         ushort count = (ushort)(frame[0] | (frame[1] << 8));
         int strLen = frame[2] | (frame[3] << 8);
-        if (count != 1 || strLen < 6) return "";
+        if (count != 1 || strLen < 6 || strLen + 21 > frame.Length) return false;
 
-        int length = strLen - 5;
-        if (4 + length > frame.Length) return "";
+        // strLen covers the 4-byte prefix, the node bytes, and the terminating NUL.
+        int nodeLength = strLen - 5;
+        if (nodeLength <= 0 || frame[strLen - 1] != 0) return false;
 
-        int end = 4;
-        while (end < 4 + length && frame[end] != 0) end++;
-        if (end == 4) return "";
-        return Encoding.ASCII.GetString(frame, 4, end - 4);
+        int emAt = strLen;
+        if (frame[emAt] != 0x10 || frame[emAt + 1] != 0x04) return false;
+        int esize = frame[emAt + 2] | (frame[emAt + 3] << 8) | (frame[emAt + 4] << 16);
+        // The player requires the em body to be exactly 261 bytes (esize - 11 == 261).
+        if (esize - 11 != 261) return false;
+        if (emAt + 16 + 261 > frame.Length) return false;
+
+        sender = Encoding.ASCII.GetString(frame, 4, nodeLength);
+        return sender.Length > 0;
     }
 
     /// <summary>

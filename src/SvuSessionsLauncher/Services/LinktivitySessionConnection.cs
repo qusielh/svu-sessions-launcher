@@ -49,6 +49,7 @@ public sealed class LinktivitySessionConnection : ISessionConnection
         _engine.ChatReceived += OnChat;
         _engine.ChatArchiveCompleted += OnChatArchiveCompleted;
         _engine.ViewportReceived += OnViewportData;
+        _engine.ViewerStopRequested += OnViewerStopRequested;
         _engine.VoiceFrameReceived += OnVoiceFrame;
         _engine.Failed += OnEngineFailed;
         _engine.ConnectionLost += OnConnectionLost;
@@ -384,6 +385,11 @@ public sealed class LinktivitySessionConnection : ISessionConnection
         {
             Log.Write($"linktivity voice failed: {exception.Message}");
         }
+    }
+
+    private void OnViewerStopRequested()
+    {
+        RaiseSharing(false);
     }
 
     private void OnViewportData(byte[] stream)
