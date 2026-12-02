@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Threading;
+using SvuSessionsLauncher.Services;
 
 namespace SvuSessionsLauncher.Helpers;
 
@@ -62,15 +63,18 @@ internal sealed class LayeredOverlay : IDisposable
 
     public static LayeredOverlay? Create(WindowSnapshot snapshot)
     {
+        long started = StartupTrace.Timestamp();
         var overlay = new LayeredOverlay(snapshot, Dispatcher.CurrentDispatcher);
         overlay._thread.Start();
 
         if (!overlay._ready.Wait(TimeSpan.FromSeconds(2)) || overlay._hwnd == IntPtr.Zero)
         {
+            StartupTrace.Measure("overlay:create-failed", started);
             overlay.Dispose();
             return null;
         }
 
+        StartupTrace.Measure("overlay:create", started);
         return overlay;
     }
 
@@ -170,10 +174,29 @@ internal sealed class LayeredOverlay : IDisposable
             }
 
             var clock = Stopwatch.StartNew();
+            long lastPresent = 0;
+            int frames = 0;
+            int gaps = 0;
+            double totalGap = 0;
+            double maxGap = 0;
             while (!_stop.IsSet)
             {
+                long now = Stopwatch.GetTimestamp();
+                if (lastPresent != 0)
+                {
+                    double gap = Stopwatch.GetElapsedTime(lastPresent, now).TotalMilliseconds;
+                    totalGap += gap;
+                    gaps++;
+                    if (gap > maxGap)
+                    {
+                        maxGap = gap;
+                    }
+                }
+
+                lastPresent = now;
                 var progress = Math.Min(1.0, clock.Elapsed.TotalMilliseconds / _duration);
                 Present((int)Math.Round(255.0 * (1.0 - progress)));
+                frames++;
 
                 if (progress >= 1.0)
                 {
@@ -185,6 +208,12 @@ internal sealed class LayeredOverlay : IDisposable
                     Thread.Sleep(1);
                 }
             }
+
+            StartupTrace.Mark(
+                $"overlay:fade frames={frames}"
+                + $" elapsedMs={clock.Elapsed.TotalMilliseconds:F1}"
+                + $" maxGapMs={maxGap:F1}"
+                + $" avgGapMs={(gaps == 0 ? 0 : totalGap / gaps):F1}");
         }
         finally
         {

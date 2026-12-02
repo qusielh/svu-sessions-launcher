@@ -36,6 +36,7 @@ public partial class LoginWindow : Window
 
     public LoginWindow()
     {
+        StartupTrace.Mark("login:ctor-start");
         InitializeComponent();
         WindowActivation.Attach(this);
         WindowSizing.ClampToWorkArea(this, 480, 360);
@@ -56,12 +57,13 @@ public partial class LoginWindow : Window
         _revealTimer.Tick += (_, _) =>
         {
             _revealTimer?.Stop();
-            Reveal();
+            Reveal("timer");
         };
         _revealTimer.Start();
 
         Loaded += OnLoaded;
         Closed += OnClosed;
+        StartupTrace.Mark("login:ctor-end");
     }
 
     public void PlaceOver(Rect? anchor)
@@ -93,7 +95,7 @@ public partial class LoginWindow : Window
             Math.Min(SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - Height - 12, top));
     }
 
-    private void Reveal()
+    private void Reveal(string source)
     {
         if (_revealed || _closed)
         {
@@ -102,9 +104,75 @@ public partial class LoginWindow : Window
 
         _revealed = true;
         _revealTimer?.Stop();
+        StartupTrace.Mark($"login:reveal source={source}");
+        if (StartupTrace.Enabled)
+        {
+            CompositionTarget.Rendering += OnFirstRender;
+        }
 
+        // A browser failure reveals the shell so the error dialog has a parent;
+        // the timer is a fallback for a page that never reported, so there may
+        // be no painted page. Neither case has a finished surface to dissolve.
+        if (source == "webview-failed" || source == "timer")
+        {
+            ShowAtTarget();
+            return;
+        }
+
+        // The form is painted but the window is parked off-screen. Dissolve the
+        // desktop into it exactly like the studio and the chat, so the first
+        // surface of the app never jumps into place.
+        var target = new Rect(
+            _targetLeft,
+            _targetTop,
+            ActualWidth > 0 ? ActualWidth : Width,
+            ActualHeight > 0 ? ActualHeight : Height);
+        WindowAnimator.Open(this, target, () =>
+        {
+            Left = _targetLeft;
+            Top = _targetTop;
+            if (!IsVisible)
+            {
+                Show();
+            }
+        });
+
+        BringRevealedLoginToFront(deferActivation: true);
+    }
+
+    private void ShowAtTarget()
+    {
         Left = _targetLeft;
         Top = _targetTop;
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        BringRevealedLoginToFront(deferActivation: false);
+    }
+
+    private async void BringRevealedLoginToFront(bool deferActivation)
+    {
+        // Let the dissolve finish before touching the foreground. Activating
+        // while the frozen frame is still up can block on the foreground lock
+        // and would keep the frame opaque for the whole timeout. A fallback
+        // reveal has no fade, so it activates immediately.
+        if (deferActivation)
+        {
+            await Task.Delay(220);
+        }
+
+        if (_closed)
+        {
+            return;
+        }
+
+        BringToFront();
+        if (IsActive)
+        {
+            return;
+        }
 
         // A sign-out closes the main window, which can leave another app active.
         // Raise the finished sign-in surface above it until it is activated (or
@@ -118,13 +186,12 @@ public partial class LoginWindow : Window
         _topmostTimer.Tick -= OnTopmostTimedOut;
         _topmostTimer.Tick += OnTopmostTimedOut;
         _topmostTimer.Start();
+    }
 
-        BringToFront();
-        if (IsActive)
-        {
-            _topmostTimer?.Stop();
-            Topmost = false;
-        }
+    private void OnFirstRender(object? sender, EventArgs e)
+    {
+        CompositionTarget.Rendering -= OnFirstRender;
+        StartupTrace.Mark("login:first-render");
     }
 
     private void OnTopmostTimedOut(object? sender, EventArgs e)
@@ -159,14 +226,17 @@ public partial class LoginWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        StartupTrace.Mark("login:loaded");
         if (DataContext is LoginViewModel viewModel)
         {
             AttachViewModel(viewModel);
         }
 
+        long webInit = StartupTrace.Timestamp();
         try
         {
             await Web.EnsureCoreWebView2Async(await WebViewRuntime.Environment);
+            StartupTrace.Measure("login:webview-init", webInit);
         }
         catch (Exception ex)
         {
@@ -174,7 +244,7 @@ public partial class LoginWindow : Window
             // The window is parked off-screen until the page reports that it
             // painted. Without a page that never happens, and a dialog owned by
             // an off-screen window can open where the user cannot reach it.
-            Reveal();
+            Reveal("webview-failed");
             MessageBox.Show(
                 this,
                 Loc.Instance["browser.failed"],
@@ -196,6 +266,7 @@ public partial class LoginWindow : Window
         web.NewWindowRequested += OnNewWindowRequested;
 
         var page = new Uri(PagePath).AbsoluteUri;
+        StartupTrace.Mark("login:navigate");
         web.Navigate(page + BuildThemeQuery());
     }
 
@@ -269,11 +340,13 @@ public partial class LoginWindow : Window
             switch (type)
             {
                 case "ready":
+                    StartupTrace.Mark("login:ready");
                     _webReady = true;
                     SendState();
                     break;
                 case "rendered":
-                    Reveal();
+                    StartupTrace.Mark("login:rendered");
+                    Reveal("rendered");
                     break;
                 case "username":
                     _viewModel.Username = GetString(root, "value") ?? string.Empty;

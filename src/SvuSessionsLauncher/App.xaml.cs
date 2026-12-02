@@ -23,6 +23,8 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        StartupTrace.Mark("app:startup-enter");
+        UiHeartbeat.Start();
         base.OnStartup(e);
 
         // Remove the retired Java engine's frame dump and legacy account lines
@@ -32,6 +34,7 @@ public partial class App : Application
         // Name the exact binary first. A live report is otherwise ambiguous
         // when an installed beta and a local bin build both exist.
         Log.Write(BuildIdentity.Describe());
+        StartupTrace.Mark("app:identity-logged");
 
         DispatcherUnhandledException += (_, args) =>
             Log.Write($"Unhandled UI exception: {args.Exception}");
@@ -43,10 +46,12 @@ public partial class App : Application
         // Start the embedded browser now so the first greeting (and, later, the
         // in-session loader) paints without paying a cold start on screen.
         WebViewRuntime.Prewarm();
+        StartupTrace.Mark("app:webview-prewarm-requested");
 
         _settings = AppSettings.Load();
         _credentials = new DpapiCredentialStore();
         DisplayOptions.Use24HourClock = _settings.Use24HourClock;
+        StartupTrace.Mark("app:settings-loaded");
 
         _service = new CachedWebDemoService(new SoapWebDemoService(_settings.ServiceUrl));
         _launcher = new LinktivitySessionLauncher();
@@ -73,12 +78,14 @@ public partial class App : Application
             _settings.Ink,
             _settings.AccentHex);
         ThemeManager.ApplyFont();
+        StartupTrace.Mark("app:theme-applied");
 
         await RunAppAsync();
     }
 
     private async Task RunAppAsync()
     {
+        StartupTrace.Mark("flow:run-start");
         // Auto sign-in applies only to the very first prompt (the app start).
         // After the user signs out we show the sign-in window again but must not
         // immediately sign them back in, otherwise "sign out" would just loop.
@@ -125,19 +132,26 @@ public partial class App : Application
             {
                 if (allowAutoSignIn && _settings.AutoSignIn)
                 {
+                    StartupTrace.Mark("flow:auto-signin-start");
                     var auto = loginVm.TryAutoSignInAsync();
                     if (await Task.WhenAny(auto, Task.Delay(AutoSignInGrace)) == auto)
                     {
                         await auto;
                     }
+
+                    StartupTrace.Mark(
+                        "flow:auto-signin-end result="
+                        + (loginVm.AuthenticatedUser is { Length: > 0 } ? "signed-in" : "pending"));
                 }
 
                 var silent = loginVm.AuthenticatedUser is { Length: > 0 };
 
                 if (!silent)
                 {
+                    StartupTrace.Mark("flow:login-create");
                     login = new LoginWindow { DataContext = loginVm };
                     login.PlaceOver(lastMainBounds);
+                    StartupTrace.Mark("flow:login-created");
 
                     // Keep the sign-in surface visible while credentials are checked:
                     // the page already shows the busy state. Hiding it here made a
@@ -177,6 +191,7 @@ public partial class App : Application
                     try
                     {
                         login.ShowDialog();
+                        StartupTrace.Mark("flow:login-closed");
                         Log.Write($"[flow] login dialog closed; authenticated={loginVm.AuthenticatedUser is { Length: > 0 }}");
                         if (!signedIn)
                         {
@@ -198,9 +213,11 @@ public partial class App : Application
             }
 
             var user = loginVm.AuthenticatedUser ?? loginVm.Username;
+            StartupTrace.Mark("flow:studio-create-start");
             var mainVm = new MainViewModel(_service, _launcher, _settings, user);
 
             var main = new MainStudioWindow { DataContext = mainVm };
+            StartupTrace.Mark("flow:studio-created");
 
             // WPF assigns Application.MainWindow to the first window it creates
             // -- here that is the sign-in window, which is gone by now. Left
@@ -318,13 +335,35 @@ public partial class App : Application
                 mainClosed.TrySetResult();
             };
 
-            // Load the session loader before it is needed so Join can reveal the
-            // already-painted page immediately instead of a blank WebView.
-            preloadedChat = new ChatWindow(_settings);
-            preloadedChat.Prewarm();
-
             Log.Write("[flow] showing main studio");
+            StartupTrace.Mark("flow:studio-show");
             main.Show();
+            StartupTrace.Mark("flow:studio-shown");
+
+            // The hidden chat exists so the first Join can reveal an already
+            // painted loader. Starting its WebView at the same moment as the
+            // studio's first paint made both slower, so wait until the studio
+            // has revealed before warming the chat.
+            async Task PrewarmChatAfterRevealAsync()
+            {
+                await main.PageRendered;
+
+                // The reveal holds the frozen frame for 60 ms and fades for
+                // 120 ms. Give that dissolve time to finish before starting
+                // another WebView on the UI thread.
+                await Task.Delay(250);
+                if (shuttingDown || mainVm.IsSessionActive || preloadedChat is { IsClosed: false })
+                {
+                    return;
+                }
+
+                StartupTrace.Mark("flow:chat-prewarm-start");
+                preloadedChat = new ChatWindow(_settings);
+                preloadedChat.Prewarm();
+                StartupTrace.Mark("flow:chat-prewarm-returned");
+            }
+
+            _ = PrewarmChatAfterRevealAsync();
 
             // One background release check per process. It starts after the
             // studio is visible, never blocks the window, and fails silently

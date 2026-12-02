@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using SvuSessionsLauncher.Services;
 
 namespace SvuSessionsLauncher.Helpers;
 
@@ -91,6 +92,7 @@ internal static class WindowAnimator
                 if (window.WindowState != WindowState.Minimized)
                 {
                     handled = true;
+                    StartupTrace.Mark("transition:command goal=minimize");
                     Minimize(window);
                 }
 
@@ -99,6 +101,7 @@ internal static class WindowAnimator
                 if (window.WindowState != WindowState.Maximized)
                 {
                     handled = true;
+                    StartupTrace.Mark("transition:command goal=maximize");
                     Maximize(window);
                 }
 
@@ -107,6 +110,7 @@ internal static class WindowAnimator
                 if (window.WindowState != WindowState.Normal)
                 {
                     handled = true;
+                    StartupTrace.Mark("transition:command goal=restore");
                     Restore(window);
                 }
 
@@ -243,6 +247,7 @@ internal static class WindowAnimator
         var hwnd = Handle(window);
         if (hwnd == IntPtr.Zero)
         {
+            StartupTrace.Mark("transition:fallback reason=open-no-hwnd");
             show();
             return;
         }
@@ -253,10 +258,13 @@ internal static class WindowAnimator
         }
 
         var area = ToDeviceRect(window, target);
+        long captureStarted = StartupTrace.Timestamp();
         var snapshot = WindowSnapshot.CaptureScreen(area);
+        StartupTrace.Measure("transition:capture-open", captureStarted);
         var overlay = snapshot is null ? null : LayeredOverlay.Create(snapshot);
         if (overlay is null || snapshot is null)
         {
+            StartupTrace.Mark("transition:fallback reason=open-no-overlay");
             snapshot?.Dispose();
             show();
             return;
@@ -273,6 +281,7 @@ internal static class WindowAnimator
             throw;
         }
 
+        StartupTrace.Mark("transition:state goal=open");
         StartFade(motion, StateHoldMilliseconds);
     }
 
@@ -294,6 +303,7 @@ internal static class WindowAnimator
         // A hidden or minimized window has no visible surface to dissolve.
         if (!window.IsVisible || window.WindowState == WindowState.Minimized)
         {
+            StartupTrace.Mark("transition:fallback reason=close-not-visible");
             close();
             done.TrySetResult();
             return done.Task;
@@ -304,6 +314,7 @@ internal static class WindowAnimator
         // opted-in surfaces fall back to printing themselves.
         if (!window.IsActive && !captureCovered)
         {
+            StartupTrace.Mark("transition:fallback reason=close-covered");
             close();
             done.TrySetResult();
             return done.Task;
@@ -315,10 +326,13 @@ internal static class WindowAnimator
         }
 
         var hwnd = Handle(window);
+        long captureStarted = StartupTrace.Timestamp();
         var snapshot = window.IsActive ? Capture(window) : WindowSnapshot.Capture(window);
+        StartupTrace.Measure("transition:capture-close", captureStarted);
         var overlay = snapshot is null ? null : LayeredOverlay.Create(snapshot);
         if (overlay is null || snapshot is null)
         {
+            StartupTrace.Mark("transition:fallback reason=close-no-overlay");
             snapshot?.Dispose();
             close();
             done.TrySetResult();
@@ -351,6 +365,7 @@ internal static class WindowAnimator
         var current = hwnd == IntPtr.Zero ? Rect.Empty : GetBounds(hwnd);
         if (current.Width <= 0 || current.Height <= 0)
         {
+            StartupTrace.Mark("transition:fallback reason=maximize-bounds");
             window.WindowState = WindowState.Maximized;
             return;
         }
@@ -363,10 +378,13 @@ internal static class WindowAnimator
             area = Rect.Union(current, work);
         }
 
+        long captureStarted = StartupTrace.Timestamp();
         var snapshot = CaptureArea(window, area);
+        StartupTrace.Measure("transition:capture-maximize", captureStarted);
         var overlay = snapshot is null ? null : LayeredOverlay.Create(snapshot);
         if (overlay is null || snapshot is null)
         {
+            StartupTrace.Mark("transition:fallback reason=maximize-no-overlay");
             snapshot?.Dispose();
             window.WindowState = WindowState.Maximized;
             return;
@@ -377,6 +395,7 @@ internal static class WindowAnimator
         // Fading immediately would reveal the stale surface at the new size.
         StartFade(motion, StateHoldMilliseconds);
         window.WindowState = WindowState.Maximized;
+        StartupTrace.Mark("transition:state goal=maximized");
     }
 
     private static void StartRestoreFromMaximized(Window window)
@@ -385,6 +404,7 @@ internal static class WindowAnimator
         var current = hwnd == IntPtr.Zero ? Rect.Empty : GetBounds(hwnd);
         if (current.Width <= 0 || current.Height <= 0)
         {
+            StartupTrace.Mark("transition:fallback reason=restore-bounds");
             window.WindowState = WindowState.Normal;
             return;
         }
@@ -392,14 +412,18 @@ internal static class WindowAnimator
         var normal = GetNormalBounds(hwnd, current);
         if (normal.Width <= 0 || normal.Height <= 0)
         {
+            StartupTrace.Mark("transition:fallback reason=restore-normal-bounds");
             window.WindowState = WindowState.Normal;
             return;
         }
 
+        long captureStarted = StartupTrace.Timestamp();
         var snapshot = Capture(window);
+        StartupTrace.Measure("transition:capture-restore", captureStarted);
         var overlay = snapshot is null ? null : LayeredOverlay.Create(snapshot);
         if (overlay is null || snapshot is null)
         {
+            StartupTrace.Mark("transition:fallback reason=restore-no-overlay");
             snapshot?.Dispose();
             window.WindowState = WindowState.Normal;
             ClearRestoreToMaximized(hwnd);
@@ -412,6 +436,7 @@ internal static class WindowAnimator
         window.WindowState = WindowState.Normal;
         ClearRestoreToMaximized(hwnd);
         SyncProperties(window, normal);
+        StartupTrace.Mark("transition:state goal=normal");
     }
 
     private static void StartMinimize(Window window)
@@ -420,15 +445,19 @@ internal static class WindowAnimator
         var current = hwnd == IntPtr.Zero ? Rect.Empty : GetBounds(hwnd);
         if (current.Width <= 0 || current.Height <= 0)
         {
+            StartupTrace.Mark("transition:fallback reason=minimize-bounds");
             window.WindowState = WindowState.Minimized;
             return;
         }
 
         var wasMaximized = window.WindowState == WindowState.Maximized;
+        long captureStarted = StartupTrace.Timestamp();
         var snapshot = Capture(window);
+        StartupTrace.Measure("transition:capture-minimize", captureStarted);
         var overlay = snapshot is null ? null : LayeredOverlay.Create(snapshot);
         if (overlay is null || snapshot is null)
         {
+            StartupTrace.Mark("transition:fallback reason=minimize-no-overlay");
             snapshot?.Dispose();
             window.WindowState = WindowState.Minimized;
             SetRestoreToMaximized(hwnd, wasMaximized);
@@ -438,6 +467,7 @@ internal static class WindowAnimator
         var motion = Begin(window, hwnd, WindowGoal.Minimized, overlay, snapshot);
         window.WindowState = WindowState.Minimized;
         SetRestoreToMaximized(hwnd, wasMaximized);
+        StartupTrace.Mark("transition:state goal=minimized");
         StartFade(motion);
     }
 
@@ -446,6 +476,7 @@ internal static class WindowAnimator
         var hwnd = Handle(window);
         if (hwnd == IntPtr.Zero)
         {
+            StartupTrace.Mark("transition:fallback reason=restore-no-hwnd");
             return;
         }
 
@@ -456,6 +487,7 @@ internal static class WindowAnimator
 
         if (normal.Width <= 0 || normal.Height <= 0)
         {
+            StartupTrace.Mark("transition:fallback reason=restore-from-min-bounds");
             window.WindowState = WindowState.Normal;
             if (forceMaximized)
             {
@@ -477,10 +509,13 @@ internal static class WindowAnimator
             area = Rect.Union(normal, work);
         }
 
+        long captureStarted = StartupTrace.Timestamp();
         var snapshot = WindowSnapshot.CaptureScreen(area);
+        StartupTrace.Measure("transition:capture-restore-from-min", captureStarted);
         var overlay = snapshot is null ? null : LayeredOverlay.Create(snapshot);
         if (overlay is null || snapshot is null)
         {
+            StartupTrace.Mark("transition:fallback reason=restore-from-min-no-overlay");
             snapshot?.Dispose();
             RestoreDirectly(window, hwnd, restoreMaximized);
             return;
@@ -489,6 +524,7 @@ internal static class WindowAnimator
         var goal = restoreMaximized ? WindowGoal.Maximized : WindowGoal.Normal;
         var motion = Begin(window, hwnd, goal, overlay, snapshot);
         RestoreWindowUnderOverlay(window, hwnd, normal, restoreMaximized);
+        StartupTrace.Mark($"transition:state goal={(restoreMaximized ? "maximized" : "normal")}");
         StartFade(motion, StateHoldMilliseconds);
     }
 

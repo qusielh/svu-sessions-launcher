@@ -250,8 +250,10 @@ public partial class ChatWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = SystemParameters.VirtualScreenLeft - Width - 100;
         Top = SystemParameters.VirtualScreenTop;
+        StartupTrace.Mark("chat:prewarm-show");
         Show();
         BeginPrewarmHide();
+        StartupTrace.Mark("chat:prewarm-returned");
     }
 
     /// <summary>
@@ -324,16 +326,20 @@ public partial class ChatWindow : Window
         }
 
         _prewarming = false;
+        StartupTrace.Mark("chat:prewarm-hide");
         Hide();
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        StartupTrace.Mark("chat:loaded");
+        long webInit = StartupTrace.Timestamp();
         try
         {
             // Reuse the app-wide environment (started at launch) so the chat
             // page — and its loader — paints without a cold start.
             await Web.EnsureCoreWebView2Async(await WebViewRuntime.Environment);
+            StartupTrace.Measure("chat:webview-init", webInit);
         }
         catch (Exception ex)
         {
@@ -369,6 +375,7 @@ public partial class ChatWindow : Window
         web.WebMessageReceived += OnWebMessage;
         web.NavigationStarting += OnNavigationStarting;
         web.NewWindowRequested += OnNewWindowRequested;
+        StartupTrace.Mark("chat:navigate");
         web.Navigate(page + BuildThemeQuery());
     }
 
@@ -380,6 +387,7 @@ public partial class ChatWindow : Window
         }
 
         _webReady = true;
+        StartupTrace.Mark("chat:ready");
 
         // The language table goes first so no engine line is ever rendered
         // with the wrong role or roster labels, then the queued traffic.

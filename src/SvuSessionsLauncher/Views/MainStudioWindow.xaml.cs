@@ -52,11 +52,13 @@ public partial class MainStudioWindow : Window
         Path.Combine(AppContext.BaseDirectory, "Assets", "studio", "index.html");
 
     private readonly TaskCompletionSource _pageReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _pageRendered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly DispatcherTimer _pushTimer;
     private bool _webReady;
     private bool _subscribed;
     private bool _disposed;
     private bool _revealed;
+    private long _navigationStarted;
     private double _targetLeft;
     private double _targetTop;
     private DispatcherTimer? _revealTimer;
@@ -86,6 +88,13 @@ public partial class MainStudioWindow : Window
 
     /// <summary>Completes when the studio page has painted and accepted initial state.</summary>
     public Task PageReady => _pageReady.Task;
+
+    /// <summary>
+    /// Completes when the studio has started its reveal. Startup work that is
+    /// not needed for the first frame, such as the hidden chat prewarm, waits
+    /// for this so it cannot compete with the studio's first paint.
+    /// </summary>
+    public Task PageRendered => _pageRendered.Task;
 
     /// <summary>
     /// Publishes a newer release to the studio page. Safe to call before the
@@ -242,6 +251,7 @@ public partial class MainStudioWindow : Window
 
     public MainStudioWindow()
     {
+        StartupTrace.Mark("studio:ctor-start");
         InitializeComponent();
         WindowActivation.Attach(this);
         WindowSizing.ClampToWorkArea(this, MinWidth, MinHeight);
@@ -259,7 +269,7 @@ public partial class MainStudioWindow : Window
         _revealTimer.Tick += (_, _) =>
         {
             _revealTimer?.Stop();
-            Reveal();
+            Reveal("timer");
         };
         _revealTimer.Start();
 
@@ -278,6 +288,7 @@ public partial class MainStudioWindow : Window
         Loc.LanguageChanged += OnLanguageChanged;
         DisplayOptions.Changed += OnDisplayOptionsChanged;
         ThemeManager.Changed += OnThemeChanged;
+        StartupTrace.Mark("studio:ctor-end");
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => WindowAnimator.Minimize(this);
@@ -347,6 +358,7 @@ public partial class MainStudioWindow : Window
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        StartupTrace.Mark("studio:loaded");
         if (DataContext is not MainViewModel vm)
         {
             return;
@@ -355,9 +367,11 @@ public partial class MainStudioWindow : Window
         Subscribe(vm);
         SetWebBackground();
 
+        long webInit = StartupTrace.Timestamp();
         try
         {
             await Web.EnsureCoreWebView2Async(await WebViewRuntime.Environment);
+            StartupTrace.Measure("studio:webview-init", webInit);
         }
         catch (Exception ex)
         {
@@ -391,9 +405,12 @@ public partial class MainStudioWindow : Window
         core.NewWindowRequested += (_, args) => args.Handled = true;
 
         var page = new Uri(PagePath).AbsoluteUri;
+        _navigationStarted = StartupTrace.Timestamp();
+        StartupTrace.Mark("studio:navigate");
         core.Navigate(page + "?v=20261122h");
 
         await vm.InitializeAsync();
+        StartupTrace.Mark("studio:viewmodel-initialized");
         SchedulePush();
     }
 
@@ -411,7 +428,7 @@ public partial class MainStudioWindow : Window
             return;
         }
 
-        Reveal();
+        Reveal("webview-failed");
         MessageBox.Show(
             this,
             Loc.Instance["browser.failed"],
@@ -443,6 +460,7 @@ public partial class MainStudioWindow : Window
         _disposed = true;
         CancelUpdateDownload();
         _pageReady.TrySetResult();
+        _pageRendered.TrySetResult();
         _pushTimer.Stop();
         _revealTimer?.Stop();
         _revealTimer = null;
@@ -498,7 +516,7 @@ public partial class MainStudioWindow : Window
                 work.Top + ((work.Height - Height) / 2)));
     }
 
-    private void Reveal()
+    private void Reveal(string source)
     {
         if (_revealed || _disposed)
         {
@@ -507,8 +525,78 @@ public partial class MainStudioWindow : Window
 
         _revealed = true;
         _revealTimer?.Stop();
+        _pageRendered.TrySetResult();
+        StartupTrace.Mark($"studio:reveal source={source}");
+        if (StartupTrace.Enabled)
+        {
+            CompositionTarget.Rendering += OnFirstRender;
+        }
+
+        // A browser failure reveals the shell so the error dialog has a parent;
+        // the timer is a fallback for a page that never reported, so there may
+        // be no painted page. Neither case has a finished surface to dissolve.
+        if (source == "webview-failed" || source == "timer")
+        {
+            ShowAtTarget();
+            return;
+        }
+
+        // The page is painted but the window is parked off-screen. Dissolve the
+        // desktop into the finished studio exactly like the chat opens, so the
+        // first appearance never jumps and the frozen frame covers the last
+        // layout work on the UI thread.
+        var target = new Rect(
+            _targetLeft,
+            _targetTop,
+            ActualWidth > 0 ? ActualWidth : Width,
+            ActualHeight > 0 ? ActualHeight : Height);
+        WindowAnimator.Open(this, target, () =>
+        {
+            Left = _targetLeft;
+            Top = _targetTop;
+            if (!IsVisible)
+            {
+                Show();
+            }
+        });
+
+        BringRevealedStudioToFront(deferActivation: true);
+    }
+
+    private void ShowAtTarget()
+    {
         Left = _targetLeft;
         Top = _targetTop;
+        if (!IsVisible)
+        {
+            Show();
+        }
+
+        BringRevealedStudioToFront(deferActivation: false);
+    }
+
+    private async void BringRevealedStudioToFront(bool deferActivation)
+    {
+        // Let the dissolve finish before touching the foreground. Activating
+        // the window while the frozen frame is still up can block on the
+        // foreground lock and would keep the frame opaque for the whole
+        // timeout instead of fading it. A fallback reveal has no fade, so it
+        // activates immediately.
+        if (deferActivation)
+        {
+            await Task.Delay(220);
+        }
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        BringToFront();
+        if (IsActive)
+        {
+            return;
+        }
 
         // Closing the modal sign-in window can hand foreground back to another
         // application. Raise the finished studio until it is activated (or
@@ -522,13 +610,12 @@ public partial class MainStudioWindow : Window
         _topmostTimer.Tick -= OnTopmostTimedOut;
         _topmostTimer.Tick += OnTopmostTimedOut;
         _topmostTimer.Start();
+    }
 
-        BringToFront();
-        if (IsActive)
-        {
-            _topmostTimer?.Stop();
-            Topmost = false;
-        }
+    private void OnFirstRender(object? sender, EventArgs e)
+    {
+        CompositionTarget.Rendering -= OnFirstRender;
+        StartupTrace.Mark("studio:first-render");
     }
 
     private void OnRevealActivated(object? sender, EventArgs e)
@@ -578,6 +665,12 @@ public partial class MainStudioWindow : Window
         {
             Log.Write($"studio: navigation failed ({e.WebErrorStatus})");
             return;
+        }
+
+        if (_navigationStarted != 0)
+        {
+            StartupTrace.Measure("studio:navigation", _navigationStarted);
+            _navigationStarted = 0;
         }
 
         _webReady = true;
@@ -1133,13 +1226,15 @@ public partial class MainStudioWindow : Window
             switch (action)
             {
                 case "ready":
+                    StartupTrace.Mark("studio:ready");
                     _webReady = true;
                     _lastSentSessionsRevision = -1;
                     PushState();
                     _pageReady.TrySetResult();
                     break;
                 case "rendered":
-                    Reveal();
+                    StartupTrace.Mark("studio:rendered");
+                    Reveal("rendered");
                     break;
                 case "resize":
                     WindowResizer.Start(this, Text(root, "edge"));

@@ -1,15 +1,17 @@
 # Window transitions
 
 Design for maximize, restore, minimize, and restore-from-taskbar on the studio,
-chat, viewer, and sign-in windows, plus the chat's open and close. Target
-release: `3.0.0-beta.1`.
+chat, viewer, and sign-in windows, the chat's open and close, and the studio and
+sign-in first appearance. Target release: `3.0.0-beta.2` on local `dev`
+(unpublished; the public release remains `3.0.0-beta.1`).
 
 ## Goal
 
-All four state changes use one transition: freeze the current pixels, apply the
-new window state in a single step underneath, then dissolve the frozen frame
-out. The window never animates its geometry, so the page and the WebView2 child
-resize exactly once per command and the visible motion is pure opacity.
+Every state change and every first appearance uses one transition: freeze the
+current pixels, apply the new window state in a single step underneath, then
+dissolve the frozen frame out. The window never animates its geometry, so the
+page and the WebView2 child resize exactly once per command and the visible
+motion is pure opacity.
 
 ## Why a dissolve
 
@@ -84,6 +86,49 @@ fades instead of the chat's. A minimized, hidden, or covered chat closes
 directly, with no dissolve, because a screen copy would freeze whatever covers
 it.
 
+## First appearance
+
+The studio and sign-in windows are created and moved off-screen, then kept
+there while WebView2 initializes and the page applies its first full state and
+loads its fonts. When the page reports its first render, the window reveals with
+the same dissolve as a state change: capture the desktop at the destination
+rect, create the overlay there, move the already-painted window into place
+underneath at full opacity, hold for 60ms, then fade the frozen desktop away
+over 120ms. Because the capture happens while the window is still off-screen,
+the frozen frame is the desktop the user was looking at, never a half-painted
+window.
+
+Foreground activation is deferred until 220ms after the reveal starts, which is
+after the 180ms hold-plus-fade. Activating while the frozen frame is still up
+can block on the Windows foreground lock and would hold the frame opaque for the
+whole timeout instead of fading it. The overlay is topmost and click-through, so
+the user can click the real window during the dissolve.
+
+The hidden chat prewarm also waits. Its WebView is created only after the studio
+reports `PageRendered` and the reveal has had another 250ms to finish. Starting
+a second WebView during the studio's first paint made both slower; the deferred
+start moves that cost behind the visible transition. If a session starts before
+the deferred prewarm runs, the prewarm is skipped and the normal chat path is
+used.
+
+A browser-initialization failure is one exception: the window is revealed
+directly so the error dialog has a parent, because there is no painted page to
+dissolve in. The 3s reveal timer is the other: it fires only when the page never
+reported, so there may be no finished surface to freeze, and it reveals directly
+as well.
+
+## Threading
+
+The overlay runs on its own thread and never pumps window messages. Every
+`SetWindowPos`, `ShowWindow`, and `UpdateLayeredWindow` call for the overlay must
+be issued on that thread. A synchronous cross-thread call from the UI thread
+waits for the window's message queue and times out after about 5s; V-02 measured
+a 5.1s stall from exactly that mistake. The UI thread only signals the overlay
+through `StartFade`, `Dispose`, and the ready/stop events.
+
+The fade itself runs on the overlay thread paced by `DwmFlush`, so UI-thread
+layout, WebView2 re-rastering, and the reveal's own activation cannot stall it.
+
 ## Reversal
 
 The state change is instant, so a second command always acts on the real
@@ -113,8 +158,8 @@ is underneath. There is no hit forwarding and no synthetic input.
 - The page stays full-bleed; no WebView2 inset.
 - The page is not told that a transition is running. There are no per-frame
   resizes, so no animation flags or deferred renders are needed.
-- The sign-in window uses the animator for minimize and restore, and can never
-  maximize or resize.
+- The sign-in window uses the animator for its first appearance, minimize, and
+  restore, and can never maximize or resize.
 - The resize border is removed while maximized so a double-click at `y=0`
   restores, and restored when normal.
 - Restore-to-maximized from the taskbar is preserved with the
@@ -141,13 +186,18 @@ is underneath. There is no hit forwarding and no synthetic input.
 
 ## Acceptance criteria
 
-- Maximize, restore, minimize, restore-from-taskbar, chat open, chat close, and
-  viewer close each show one dissolve, with no geometry animation, no scaling,
-  no stale frame at the new size, and no end-of-motion layout snap.
+- Maximize, restore, minimize, restore-from-taskbar, chat open, chat close,
+  viewer close, and the studio and sign-in first appearance each show one
+  dissolve, with no geometry animation, no scaling, no stale frame at the new
+  size, and no end-of-motion layout snap.
+- The studio and sign-in first appearance start only after the page has painted;
+  the frozen frame is the destination desktop, not the window itself.
+- Foreground activation is attempted only after the first-appearance fade has
+  finished, so a refused activation cannot hold the frozen frame opaque.
 - The fade remains smooth while the page reflows underneath.
 - A second command during a fade reverses immediately.
 - Every resize edge and corner works from normal, maximized, and after a fade.
 - Double-click at `y=0` while maximized restores; double-click on the page does
   not.
-- Sign-in never maximizes; its minimize and restore use the same dissolve.
+- Sign-in never maximizes; its first appearance, minimize, and restore use the same dissolve.
 - Release build: 0 warnings, 0 errors.

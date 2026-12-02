@@ -26,18 +26,30 @@ public static class WebViewRuntime
         {
             lock (Gate)
             {
-                return _environment ??= CoreWebView2Environment.CreateAsync(null, null, new CoreWebView2EnvironmentOptions
-                {
-                    // Chromium throttles (or stops painting) windows it thinks
-                    // are occluded or backgrounded. The greeting is both, so
-                    // those behaviours are disabled or its page never paints.
-                    AdditionalBrowserArguments =
-                        "--disable-backgrounding-occluded-windows " +
-                        "--disable-renderer-backgrounding " +
-                        "--disable-features=CalculateNativeWinOcclusion",
-                });
+                return _environment ??= CreateEnvironmentAsync();
             }
         }
+    }
+
+    private static async Task<CoreWebView2Environment> CreateEnvironmentAsync()
+    {
+        long started = StartupTrace.Timestamp();
+        StartupTrace.Mark("webview:env-create-start");
+        CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(
+            null,
+            null,
+            new CoreWebView2EnvironmentOptions
+            {
+                // Chromium throttles (or stops painting) windows it thinks
+                // are occluded or backgrounded. The greeting is both, so
+                // those behaviours are disabled or its page never paints.
+                AdditionalBrowserArguments =
+                    "--disable-backgrounding-occluded-windows " +
+                    "--disable-renderer-backgrounding " +
+                    "--disable-features=CalculateNativeWinOcclusion",
+            });
+        StartupTrace.Measure("webview:env-create", started);
+        return environment;
     }
 
     /// <summary>Begins warming the environment. Safe to call many times.</summary>
