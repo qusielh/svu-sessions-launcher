@@ -55,6 +55,9 @@ derived value.
 
 Run this before touching the version:
 
+- [ ] The owner explicitly approved this public release — a new tag, or a replacement of the
+      `v3.0.0-beta.1` build/assets. Without that approval, stop here; the public repository keeps
+      its single release (ADR-037).
 - [ ] `dotnet build SvuSessionsLauncher.slnx -c Release` is clean (0 warnings, 0 errors).
 - [ ] `dotnet run --project .\tmp\update-harness\UpdateHarness.csproj -c Release --nologo` reports
       93 checks, 0 failures (or the current count after a deliberate harness change).
