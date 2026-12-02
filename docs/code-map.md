@@ -37,6 +37,7 @@ If you have limited time, read in this order:
 | `docs/` | Architecture, code map, legacy history, security, release workflow, window transitions, screenshots. |
 | `src/SvuSessionsLauncher/` | The WPF launcher. |
 | `src/SvuVoiceHelper/` | The 32-bit TrueSpeech decode/playback helper. |
+| `tools/reliability/` | Lab instruments, not shipped: `parser-conformance` (receive-obligation fixtures) and `socket-tap` (local session relay with arrival logging). Each has its own README. |
 
 ## `src/SvuSessionsLauncher` — host
 

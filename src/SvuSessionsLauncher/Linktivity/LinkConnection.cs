@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using SvuSessionsLauncher.Services;
 
@@ -51,15 +52,31 @@ public sealed class LinkConnection : IDisposable
     private int _route;
     private string? _session;
 
+    // Measurement-only socket tap. When a tap target is supplied, the socket is
+    // already pointed at the local tap and this is the real host:port the tap
+    // must connect to. The preamble is sent only when the current connection is
+    // the tap endpoint; after a route change that the tap could not rewrite, the
+    // client must not inject it into a real server's handshake.
+    private readonly string? _tapTarget;
+    private readonly string _tapHost = "";
+    private readonly int _tapPort;
+
     private readonly ManualResetEventSlim _routeEvent = new(false);
     private readonly object _sendLock = new();
 
-    public LinkConnection(string host, int port, int bufferSize, string? session = null)
+    public LinkConnection(
+        string host, int port, int bufferSize, string? session = null, string? tapTarget = null)
     {
         _session = session;
         _bufferSize = bufferSize;
         _host = host;
         _port = port;
+        _tapTarget = string.IsNullOrWhiteSpace(tapTarget) ? null : tapTarget;
+        if (_tapTarget != null)
+        {
+            _tapHost = host;
+            _tapPort = port;
+        }
         EstablishConnection(_host, _port);
         _running = true;
         _thread = new Thread(Run) { IsBackground = true, Name = "LinktivityConnection" };
@@ -79,6 +96,13 @@ public sealed class LinkConnection : IDisposable
         Socket socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         socket.NoDelay = true;
         socket.Connect(host, port);
+        if (_tapTarget != null && host == _tapHost && port == _tapPort)
+        {
+            // One ASCII line before the vendor handshake. The tap consumes it and
+            // never forwards it; the session bytes after it stay byte-identical.
+            byte[] preamble = Encoding.ASCII.GetBytes($"SVU-TAP {_tapTarget}\n");
+            socket.Send(preamble);
+        }
         // A connected socket is not a live server. Bound every synchronous read
         // and write so a silent peer fails the attempt instead of holding the
         // receive thread until the OS gives up.

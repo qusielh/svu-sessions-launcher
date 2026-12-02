@@ -18,6 +18,15 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!--
+    The socket-tap hook is a measurement build, not a shipped feature. It is
+    compiled only when SvuTap=true; a normal Release build has no SVU_TAP code
+    and never reads the environment variable (docs/ROADMAP.md, Phase 1.1).
+  -->
+  <PropertyGroup Condition="'$(SvuTap)' == 'true'">
+    <DefineConstants>$(DefineConstants);SVU_TAP</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
   </ItemGroup>

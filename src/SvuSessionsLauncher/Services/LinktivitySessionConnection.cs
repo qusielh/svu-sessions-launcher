@@ -38,7 +38,7 @@ public sealed class LinktivitySessionConnection : ISessionConnection
     private long _voiceLastUnixMs;
 
     public LinktivitySessionConnection(string host, int port, string sessionId, string user,
-        int width, int height)
+        int width, int height, string? tapTarget = null)
     {
         _user = user ?? string.Empty;
 
@@ -59,7 +59,8 @@ public sealed class LinktivitySessionConnection : ISessionConnection
             bool joined;
             try
             {
-                joined = _engine.Join(host, port, sessionId, _user, width, height, false);
+                joined = _engine.Join(host, port, sessionId, _user, width, height, false,
+                    tapTarget: tapTarget);
             }
             catch (Exception exception)
             {
