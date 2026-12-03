@@ -391,11 +391,15 @@ accepts every stream and the first host frame flushes the degraded period. The p
 class so the console harness can drive it without a socket or device.
 
 The playback queue caps at 24 frames (about 5.8 s of audio backlog), down from 64 (about 15 s).
-The cap is a burst ceiling, not the normal playout delay: the helper keeps four 30 ms buffers, so
-normal delay is one frame plus about 120 ms. The cap absorbs the measured 2.6 s one-second burst;
+The cap is a burst ceiling, not the normal playout delay: the helper keeps four decoded frames of
+240 ms each, so the device ring is about 960 ms and one frame in flight plus the ring stays inside
+the provisional 1,500 ms latency target. The cap absorbs the measured 2.6 s one-second burst;
 a longer stall is still dropped oldest-first. The helper reports starvation
 (`wave out: starved`), prepare/write/unprepare failures, decoder failures and ACM reopens, and a
-close summary; `--stress` exercises the device path without a session.
+close summary; `--stress` exercises the device path without a session, and `--stress --gc` adds a
+forced compacting collection about once per second. All four `WAVEHDR` structures live in one
+pinned blittable array because WinMM keeps the pointer until a buffer completes; a movable managed
+header can be lost by a compacting GC and then all four buffers stay queued forever (ADR-043).
 
 The member list shows three peer voice states: no voice capability (slashed microphone), voice
 available but idle (speaker), and talking (accent microphone for 2222 ms after the last inbound

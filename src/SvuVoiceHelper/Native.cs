@@ -87,11 +87,14 @@ internal static class Native
     [DllImport("msacm32.dll")] public static extern int acmStreamClose(IntPtr has, uint fdwClose);
 
     [DllImport("winmm.dll")] public static extern int waveOutOpen(out IntPtr hWaveOut, uint uDeviceID, ref WAVEFORMATEX lpFormat, IntPtr dwCallback, IntPtr dwInstance, uint dwFlags);
-    [DllImport("winmm.dll")] public static extern int waveOutPrepareHeader(IntPtr hwo, ref WAVEHDR pwh, uint cbwh);
-    [DllImport("winmm.dll")] public static extern int waveOutWrite(IntPtr hwo, ref WAVEHDR pwh, uint cbwh);
+    // The WAVEHDR pointer is owned by WinMM until the buffer completes. It must
+    // stay at a fixed address, so callers pass a pinned or unmanaged pointer
+    // rather than a ref to a movable managed field.
+    [DllImport("winmm.dll")] public static extern int waveOutPrepareHeader(IntPtr hwo, IntPtr pwh, uint cbwh);
+    [DllImport("winmm.dll")] public static extern int waveOutWrite(IntPtr hwo, IntPtr pwh, uint cbwh);
     [DllImport("winmm.dll")] public static extern int waveOutReset(IntPtr hwo);
     [DllImport("winmm.dll")] public static extern int waveOutClose(IntPtr hwo);
-    [DllImport("winmm.dll")] public static extern int waveOutUnprepareHeader(IntPtr hwo, ref WAVEHDR pwh, uint cbwh);
+    [DllImport("winmm.dll")] public static extern int waveOutUnprepareHeader(IntPtr hwo, IntPtr pwh, uint cbwh);
     [DllImport("winmm.dll")] public static extern int waveOutGetPosition(IntPtr hwo, ref MMTIME pmmt, uint cbmmt);
 
     [StructLayout(LayoutKind.Sequential)]

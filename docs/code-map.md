@@ -37,7 +37,7 @@ If you have limited time, read in this order:
 | `docs/` | Architecture, code map, legacy history, security, release workflow, window transitions, screenshots. |
 | `src/SvuSessionsLauncher/` | The WPF launcher. |
 | `src/SvuVoiceHelper/` | The 32-bit TrueSpeech decode/playback helper. |
-| `tools/reliability/` | Lab instruments, not shipped: `parser-conformance` (receive-obligation fixtures) and `socket-tap` (local session relay with arrival logging). Each has its own README. |
+| `tools/reliability/` | Lab instruments, not shipped: `parser-conformance` (receive-obligation fixtures), `socket-tap` (local session relay with arrival logging), `voice-priority` (host-priority policy checks), and `waveout-header` (proves the WinMM header-move defect and the pinned/unmanaged fix shapes). Each has its own README. |
 
 ## `src/SvuSessionsLauncher` — host
 
@@ -150,11 +150,11 @@ install can keep serving the previous copy from the WebView2 cache.
 
 | Path | Purpose |
 | --- | --- |
-| `Program.cs` | Reads length-prefixed records from stdin, decodes frames, and dispatches playback/control commands. `--stress <sec>` / `--double` exercise the real device path without a session. |
+| `Program.cs` | Reads length-prefixed records from stdin, decodes frames, and dispatches playback/control commands. `--stress <sec>` / `--double` exercise the real device path without a session; `--gc` adds a forced compacting collection about once per second. |
 | `TrueSpeechDecoder.cs` | Wraps the OS TrueSpeech ACM codec; logs prepare/convert/empty failures and reopens the stream after a failure. |
-| `WavePlayer.cs` | `waveOut` playback with a four-buffer queue; counts starved/prepare/write/unprepare blocks, resets a failed header, and writes a close summary. |
+| `WavePlayer.cs` | `waveOut` playback with four pinned `WAVEHDR` slots in one blittable array (the driver keeps each pointer until completion); counts starved/prepare/write/unprepare blocks, resets a failed header, and writes a close summary. |
 | `SessionVolume.cs` | Core Audio per-process mute and volume for the helper's own session. |
-| `Native.cs` | P/Invoke declarations for ACM, `waveOut`, and Core Audio. |
+| `Native.cs` | P/Invoke declarations for ACM, `waveOut` (header pointers as `IntPtr`), and Core Audio. |
 | `SvuVoiceHelper.csproj` | x86 target, framework-dependent, invariant globalization. |
 
 ## Conventions

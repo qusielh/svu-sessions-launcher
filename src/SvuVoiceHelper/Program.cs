@@ -30,7 +30,9 @@ namespace SvuVoiceHelper;
 ///   --probe           print every render session's pid, volume and mute state.
 ///   --stress &lt;sec&gt;    play a quiet 440 Hz tone through waveOut at real time and report
 ///                     starvation/failure counters; add --double to feed two blocks per
-///                     30 ms tick, the input rate of two simultaneous senders.
+///                     30 ms tick, the input rate of two simultaneous senders, and --gc to
+///                     request a compacting GC about once per second (the header-move
+///                     condition behind the 2026-12-03 device wedge).
 /// </summary>
 internal static class Program
 {
@@ -49,6 +51,7 @@ internal static class Program
         string? controlName = null;
         int stressSeconds = 0;
         bool doubleStream = false;
+        bool forceGc = false;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -64,12 +67,13 @@ internal static class Program
                     }
                     break;
                 case "--double": doubleStream = true; break;
+                case "--gc": forceGc = true; break;
             }
         }
 
         if (stressSeconds > 0)
         {
-            return RunStress(stressSeconds, doubleStream);
+            return RunStress(stressSeconds, doubleStream, forceGc);
         }
 
         try
@@ -161,8 +165,11 @@ internal static class Program
     /// This isolates the Windows audio path from the socket, the TrueSpeech decoder, and the
     /// launcher queue. <paramref name="doubleStream"/> feeds two 30 ms blocks per tick, matching
     /// two simultaneous senders; a healthy single-stream run reports zero starvation.
+    /// <paramref name="forceGc"/> requests a compacting GC about once per second. That is the
+    /// condition that moves an unpinned managed <c>WAVEHDR</c> while WinMM still owns its
+    /// address, so it turns the 2026-12-03 device wedge into a one-minute reproduction.
     /// </summary>
-    private static int RunStress(int seconds, bool doubleStream)
+    private static int RunStress(int seconds, bool doubleStream, bool forceGc)
     {
         const int blockMs = 30;
         const int blockBytes = blockMs * 16; // 8 kHz, 16-bit mono = 16 bytes/ms
@@ -180,8 +187,11 @@ internal static class Program
         var clock = System.Diagnostics.Stopwatch.StartNew();
         long blocks = 0;
         long lastReport = 0;
+        long forcedGcs = 0;
+        long nextGcMs = 1000;
         Console.Error.WriteLine(
-            $"stress: seconds={seconds} streams={(doubleStream ? 2 : 1)} blockMs={blockMs}");
+            $"stress: seconds={seconds} streams={(doubleStream ? 2 : 1)} blockMs={blockMs} "
+            + $"gc={(forceGc ? "on" : "off")}");
 
         while (clock.Elapsed.TotalSeconds < seconds)
         {
@@ -200,13 +210,27 @@ internal static class Program
                 blocks++;
             }
 
+            if (forceGc && clock.Elapsed.TotalMilliseconds >= nextGcMs)
+            {
+                // Blocking and compacting on purpose: this is the GC shape that
+                // moved the old managed header. The pinned array must survive it.
+                GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+                GC.WaitForPendingFinalizers();
+                forcedGcs++;
+                nextGcMs += 1000;
+                if (nextGcMs < clock.Elapsed.TotalMilliseconds)
+                {
+                    nextGcMs = (long)clock.Elapsed.TotalMilliseconds + 1000;
+                }
+            }
+
             if (blocks - lastReport >= 1000)
             {
                 lastReport = blocks;
                 Console.Error.WriteLine(
                     $"stress: elapsed={clock.Elapsed.TotalSeconds:F1}s blocks={blocks} "
                     + $"starved={player.StarvedBlocks} prepare={player.PrepareFailures} "
-                    + $"write={player.WriteFailures}");
+                    + $"write={player.WriteFailures} gc={forcedGcs}");
             }
 
             int sleep = blockMs - (int)(clock.Elapsed.TotalMilliseconds % blockMs);
@@ -218,7 +242,7 @@ internal static class Program
         Console.Error.WriteLine(
             $"stress: done elapsed={clock.Elapsed.TotalSeconds:F1}s blocks={blocks} "
             + $"starved={player.StarvedBlocks} prepare={player.PrepareFailures} "
-            + $"write={player.WriteFailures}");
+            + $"write={player.WriteFailures} gc={forcedGcs}");
         return player.WriteFailures == 0 && player.PrepareFailures == 0 ? 0 : 1;
     }
 
