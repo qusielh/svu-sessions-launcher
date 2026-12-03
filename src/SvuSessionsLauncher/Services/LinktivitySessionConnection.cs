@@ -292,6 +292,10 @@ public sealed class LinktivitySessionConnection : ISessionConnection
             return;
         }
 
+        // One bound for the whole history: every archived line was sent before this join, so a
+        // converted time after it proves the zone token wrong for that sender.
+        DateTime archiveTime = DateTime.Now;
+
         // Cap one web message at 500 lines. A very long history stays well
         // under WebView2's message size limit, and the page drains the batches
         // through the same ordered queue.
@@ -309,7 +313,7 @@ public sealed class LinktivitySessionConnection : ISessionConnection
                     text = chat.Text,
                     host = false,
                     @out = string.Equals(chat.User, _user, StringComparison.OrdinalIgnoreCase),
-                    ts = ChatTimestamp.Normalize(chat.Timestamp)
+                    ts = ChatTimestamp.Normalize(chat.Timestamp, archiveTime, TimeZoneInfo.Local)
                 });
             }
 
@@ -326,7 +330,7 @@ public sealed class LinktivitySessionConnection : ISessionConnection
             text = chat.Text,
             host = false,
             @out = self,
-            ts = ChatTimestamp.Normalize(chat.Timestamp),
+            ts = ChatTimestamp.Normalize(chat.Timestamp, DateTime.Now, TimeZoneInfo.Local),
             archive = chat.FromArchive
         }));
     }
