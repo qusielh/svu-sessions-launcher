@@ -37,7 +37,7 @@ If you have limited time, read in this order:
 | `docs/` | Architecture, code map, legacy history, security, release workflow, window transitions, screenshots. |
 | `src/SvuSessionsLauncher/` | The WPF launcher. |
 | `src/SvuVoiceHelper/` | The 32-bit TrueSpeech decode/playback helper. |
-| `tools/reliability/` | Lab instruments, not shipped: `parser-conformance` (receive-obligation fixtures), `socket-tap` (local session relay with arrival logging), `voice-priority` (host-priority policy checks), and `waveout-header` (proves the WinMM header-move defect and the pinned/unmanaged fix shapes). Each has its own README. |
+| `tools/reliability/` | Lab instruments, not shipped: `parser-conformance` (receive-obligation fixtures), `socket-tap` (local session relay with arrival logging), `voice-priority` (host-priority policy checks), `waveout-header` (proves the WinMM header-move defect and the pinned/unmanaged fix shapes), and `chat-time` (proves the chat wall-clock normalization). Each has its own README. |
 
 ## `src/SvuSessionsLauncher` — host
 
@@ -88,6 +88,7 @@ install can keep serving the previous copy from the WebView2 cache.
 | `Messages.cs` | Builders and parsers for join, heartbeat, roster, chat, voice, and viewport frames. Field order is protocol-critical. |
 | `SessionEngine.cs` | The student session: join, roster, public chat, voice frames, viewport dispatch, and lifecycle, including the 30-second vendor HEART_BEAT that holds an application-idle link. Peer voice status is field-49 capability plus the vendor 2222 ms talk window; 2001/2002/3009 index-2 frames track the voice-control lifecycle without painting a remote mic (ADR-036). The voice event carries the sender, and `ResolveVoiceRole` maps it to the roster `Host`/`User` role without allocating a peer list. |
 | `VoicePriorityPolicy.cs` | Pure host-priority decision for concurrent voice senders: host always accepted, non-host suppressed while the host has spoken within 2222 ms, one non-host turn while the host is silent, flush on host resume, and accept-all while the roster names no host. |
+| `ChatTimestamp.cs` | Pure normalizer for the vendor's Java `Date.toString()` chat stamp. It accepts one- or two-digit days, preserves the sender's wall clock in floating ISO-8601, ignores the zone token, and returns an empty string for an unrecognized value. The zone token is not trustworthy: a `12:30:40 EST` stamp was received at 12:35:58 local, so applying EST would move it eight hours into the future. |
 | `ChatTextDiagnostics.cs` | Counts-only classifier for inbound chat text used by the S-01 diagnostic. It separates literal U+003F on the wire from U+FFFD inserted by the UTF-8 decoder and never stores the message. |
 | `ViewportProtocol.cs` | Decodes the screen-share command stream into a persistent BGRA buffer, with validated geometry and 64-bit tile arithmetic. |
 | `BufferConversion.cs` | Little-endian integers and length-prefixed strings for the wire format. |

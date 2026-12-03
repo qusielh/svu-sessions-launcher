@@ -309,7 +309,7 @@ public sealed class LinktivitySessionConnection : ISessionConnection
                     text = chat.Text,
                     host = false,
                     @out = string.Equals(chat.User, _user, StringComparison.OrdinalIgnoreCase),
-                    ts = ToIsoTime(chat.Timestamp)
+                    ts = ChatTimestamp.Normalize(chat.Timestamp)
                 });
             }
 
@@ -326,44 +326,9 @@ public sealed class LinktivitySessionConnection : ISessionConnection
             text = chat.Text,
             host = false,
             @out = self,
-            ts = ToIsoTime(chat.Timestamp),
+            ts = ChatTimestamp.Normalize(chat.Timestamp),
             archive = chat.FromArchive
         }));
-    }
-
-    // Chat timestamps arrive as a Java Date.toString() string, e.g.
-    // "Sun Oct 18 22:37:39 AST 2026". V8's new Date() cannot parse the
-    // timezone abbreviation, so the web UI shows "Invalid Date" for those
-    // records (only the numeric "+03:00" style parses). Strip the timezone
-    // token, parse the remaining wall-clock fields as local time, and re-emit
-    // round-trip ISO-8601 so the UI always formats.
-    private static string ToIsoTime(string? timestamp)
-    {
-        if (string.IsNullOrWhiteSpace(timestamp)) return "";
-
-        string[] parts = timestamp.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        string core;
-        if (parts.Length >= 7)
-        {
-            // ddd MMM dd HH:mm:ss <tz> yyyy -> drop the timezone token.
-            core = $"{parts[0]} {parts[1]} {parts[2]} {parts[3]} {parts[6]}";
-        }
-        else if (parts.Length == 6)
-        {
-            // ddd MMM dd HH:mm:ss yyyy -> already no timezone token.
-            core = $"{parts[0]} {parts[1]} {parts[2]} {parts[3]} {parts[5]}";
-        }
-        else
-        {
-            return timestamp;
-        }
-
-        if (DateTime.TryParseExact(core, "ddd MMM dd HH:mm:ss yyyy", CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces, out DateTime local))
-        {
-            return new DateTimeOffset(local).ToString("o", CultureInfo.InvariantCulture);
-        }
-        return timestamp;
     }
 
     /// <summary>

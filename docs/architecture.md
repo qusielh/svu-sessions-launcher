@@ -369,6 +369,10 @@ is localized before the first message renders. Archive lines are buffered until
 `SessionEngine.ChatArchiveCompleted` fires, then posted as `chatBatch` messages of at most 500
 lines so a large history does not cost one dispatcher round-trip and one web message per line.
 Live lines carry `archive = false`; the page uses the flag to skip the history entry animation.
+Chat timestamps are normalized by `Linktivity/ChatTimestamp.cs` before either path: the vendor's
+Java `Date.toString()` wall clock becomes a floating ISO-8601 value, the zone abbreviation is
+ignored, and an unrecognized stamp becomes an empty `ts`. The page renders no time when `ts` is
+empty, so it never substitutes the current clock.
 It also owns voice playback through `VoicePlayback`, which launches and
 feeds the x86 helper.
 

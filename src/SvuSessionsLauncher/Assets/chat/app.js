@@ -461,7 +461,12 @@
   }
 
   function fmtTime(ts) {
-    var d = ts ? new Date(ts) : new Date();
+    // A missing or malformed stamp must render no time at all. Falling back to
+    // new Date() would label an old message with the current clock time, which
+    // is worse than showing nothing.
+    if (!ts) return "";
+    var d = new Date(ts);
+    if (isNaN(d.getTime())) return "";
     // The app keeps Latin digits in both languages; Chromium otherwise picks
     // Arabic-Indic digits for an "ar" locale.
     var locale = lang.code === "ar" ? "ar-SY-u-nu-latn" : "en";
@@ -582,10 +587,13 @@
       meta.appendChild(badge);
     }
 
-    var time = document.createElement("span");
-    time.className = "time";
-    time.textContent = fmtTime(m.ts);
-    meta.appendChild(time);
+    var timeText = fmtTime(m.ts);
+    if (timeText) {
+      var time = document.createElement("span");
+      time.className = "time";
+      time.textContent = timeText;
+      meta.appendChild(time);
+    }
     wrap.appendChild(meta);
 
     var bubble = document.createElement("div");
