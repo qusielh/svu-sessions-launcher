@@ -28,6 +28,9 @@ namespace SvuVoiceHelper;
 ///   --wav &lt;out.wav&gt;  decode stdin records to a WAV file instead of playing.
 ///   --file &lt;log&gt;     read captured frames from a session-debug.log and (play or --wav).
 ///   --probe           print every render session's pid, volume and mute state.
+///   --stress &lt;sec&gt;    play a quiet 440 Hz tone through waveOut at real time and report
+///                     starvation/failure counters; add --double to feed two blocks per
+///                     30 ms tick, the input rate of two simultaneous senders.
 /// </summary>
 internal static class Program
 {
@@ -44,6 +47,8 @@ internal static class Program
         string? wavOut = null;
         string? fileIn = null;
         string? controlName = null;
+        int stressSeconds = 0;
+        bool doubleStream = false;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -52,7 +57,19 @@ internal static class Program
                 case "--wav": if (i + 1 < args.Length) wavOut = args[++i]; break;
                 case "--file": if (i + 1 < args.Length) fileIn = args[++i]; break;
                 case "--control": if (i + 1 < args.Length) controlName = args[++i]; break;
+                case "--stress":
+                    if (i + 1 < args.Length && int.TryParse(args[++i], out int seconds))
+                    {
+                        stressSeconds = Math.Clamp(seconds, 1, 3600);
+                    }
+                    break;
+                case "--double": doubleStream = true; break;
             }
+        }
+
+        if (stressSeconds > 0)
+        {
+            return RunStress(stressSeconds, doubleStream);
         }
 
         try
@@ -137,6 +154,72 @@ internal static class Program
             player?.Dispose();
         }
         return 0;
+    }
+
+    /// <summary>
+    /// Plays a synthetic tone through the real <see cref="WavePlayer"/> for a bounded time.
+    /// This isolates the Windows audio path from the socket, the TrueSpeech decoder, and the
+    /// launcher queue. <paramref name="doubleStream"/> feeds two 30 ms blocks per tick, matching
+    /// two simultaneous senders; a healthy single-stream run reports zero starvation.
+    /// </summary>
+    private static int RunStress(int seconds, bool doubleStream)
+    {
+        const int blockMs = 30;
+        const int blockBytes = blockMs * 16; // 8 kHz, 16-bit mono = 16 bytes/ms
+        var block = new byte[blockBytes];
+        for (int i = 0; i < blockBytes; i += 2)
+        {
+            // -60 dBFS: enough signal to exercise the mixer, quiet enough not to
+            // disturb the owner during a long stress run.
+            short sample = (short)(Math.Sin(2 * Math.PI * 440 * (i / 2) / 8000.0) * 32);
+            block[i] = (byte)(sample & 0xFF);
+            block[i + 1] = (byte)((sample >> 8) & 0xFF);
+        }
+
+        using var player = new WavePlayer();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        long blocks = 0;
+        long lastReport = 0;
+        Console.Error.WriteLine(
+            $"stress: seconds={seconds} streams={(doubleStream ? 2 : 1)} blockMs={blockMs}");
+
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            long tick = (long)(clock.Elapsed.TotalMilliseconds / blockMs);
+            long targetBlock = tick * (doubleStream ? 2 : 1);
+            while (blocks < targetBlock)
+            {
+                if (clock.Elapsed.TotalSeconds >= seconds + 5)
+                {
+                    // A blocked Play under doubled input must not turn a bounded
+                    // test into a runaway loop.
+                    break;
+                }
+
+                player.Play(block, block.Length);
+                blocks++;
+            }
+
+            if (blocks - lastReport >= 1000)
+            {
+                lastReport = blocks;
+                Console.Error.WriteLine(
+                    $"stress: elapsed={clock.Elapsed.TotalSeconds:F1}s blocks={blocks} "
+                    + $"starved={player.StarvedBlocks} prepare={player.PrepareFailures} "
+                    + $"write={player.WriteFailures}");
+            }
+
+            int sleep = blockMs - (int)(clock.Elapsed.TotalMilliseconds % blockMs);
+            if (sleep > 0) System.Threading.Thread.Sleep(sleep);
+        }
+
+        // Let the last queued buffers finish before Dispose resets the device.
+        System.Threading.Thread.Sleep(200);
+        Console.Error.WriteLine(
+            $"stress: done elapsed={clock.Elapsed.TotalSeconds:F1}s blocks={blocks} "
+            + $"starved={player.StarvedBlocks} prepare={player.PrepareFailures} "
+            + $"write={player.WriteFailures}");
+        return player.WriteFailures == 0 && player.PrepareFailures == 0 ? 0 : 1;
     }
 
     private static int RunFile(string logPath, string? wavOut, TrueSpeechDecoder decoder, IntPtr pDst)

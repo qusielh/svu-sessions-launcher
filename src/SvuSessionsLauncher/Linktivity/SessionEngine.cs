@@ -153,7 +153,11 @@ public sealed class SessionEngine : IDisposable
     /// covers a host that stops the control before the stream sends one.
     /// </summary>
     public event Action? ViewerStopRequested;
-    public event Action<byte[]>? VoiceFrameReceived;
+    /// <summary>
+    /// Raised for a validated voice frame. The second argument is the sender's roster
+    /// connection id; the priority policy uses it to tell the host's stream from other peers.
+    /// </summary>
+    public event Action<byte[], string>? VoiceFrameReceived;
     public event Action<string>? VoiceEndpointReceived;
     public event Action<string>? Failed;
 
@@ -209,6 +213,37 @@ public sealed class SessionEngine : IDisposable
     public IReadOnlyList<SessionPeer> Peers
     {
         get { lock (_gate) { return _byConnection.Values.ToList(); } }
+    }
+
+    /// <summary>
+    /// Resolves the voice-priority role of a frame sender from the current roster.
+    /// <paramref name="hostKnown"/> is true when at least one peer carries the vendor host role;
+    /// it lets the audio policy fall back to accepting every stream until the roster names a
+    /// host. The lookup is a dictionary walk rather than <see cref="Peers"/> so the per-frame
+    /// path does not allocate a list copy.
+    /// </summary>
+    public (bool IsHost, bool HostKnown) ResolveVoiceRole(string connection)
+    {
+        bool isHost = false;
+        bool hostKnown = false;
+        lock (_gate)
+        {
+            foreach (SessionPeer peer in _byConnection.Values)
+            {
+                bool peerIsHost = string.Equals(peer.Role?.Trim(), "Host", StringComparison.OrdinalIgnoreCase);
+                if (peerIsHost)
+                {
+                    hostKnown = true;
+                }
+
+                if (string.Equals(peer.Connection, connection, StringComparison.OrdinalIgnoreCase))
+                {
+                    isHost = peerIsHost;
+                }
+            }
+        }
+
+        return (isHost, hostKnown);
     }
 
     public bool Join(string host, int port, string sessionId, string user,
@@ -676,7 +711,7 @@ public sealed class SessionEngine : IDisposable
                 byte[] frame = message.ReadAll();
                 if (frame.Length > 0 && TryReadVoiceSender(frame, out string sender))
                 {
-                    VoiceFrameReceived?.Invoke(frame);
+                    VoiceFrameReceived?.Invoke(frame, sender);
                     // The frame also names its sender, which is how the vendor lights
                     // the speaker's mic icon (no server push for "talking").
                     MarkTalking(sender);

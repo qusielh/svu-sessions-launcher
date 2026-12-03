@@ -26,6 +26,21 @@ internal sealed class WavePlayer : IDisposable
     private int _sessionAttempts;
     private long _nextSessionAttempt;
     private volatile bool _closed;
+    private long _lastCompletionMs;
+    private long _lastStallLogMs;
+    private long _starvedBlocks;
+    private long _prepareFailures;
+    private long _writeFailures;
+    private long _unprepareFailures;
+
+    /// <summary>Blocks dropped because no device buffer freed within 40 ms.</summary>
+    public long StarvedBlocks => Interlocked.Read(ref _starvedBlocks);
+
+    /// <summary>Blocks whose <c>waveOutPrepareHeader</c> call failed.</summary>
+    public long PrepareFailures => Interlocked.Read(ref _prepareFailures);
+
+    /// <summary>Blocks whose <c>waveOutWrite</c> call failed.</summary>
+    public long WriteFailures => Interlocked.Read(ref _writeFailures);
 
     private sealed class Buffer
     {
@@ -61,6 +76,7 @@ internal sealed class WavePlayer : IDisposable
         // them to audio that is already playing). WinMM can take a moment to
         // register the session, so this is retried from Play/SetVolume below.
         TryAttachSession(force: true);
+        _lastCompletionMs = Environment.TickCount64;
 
         // Four buffers (one decoded frame each, ≈ 30 ms, so ≈ 120 ms peak) absorb
         // jitter without putting a noticeable delay between the slider and the
@@ -77,9 +93,9 @@ internal sealed class WavePlayer : IDisposable
     /// Queue one PCM buffer for playback. Never blocks for long: real-time audio must be
     /// dropped rather than stall the reader (a blocked reader stalls the whole session).
     /// </summary>
-    public void Play(byte[] pcm, int length)
+    public bool Play(byte[] pcm, int length)
     {
-        if (length <= 0 || _closed) return;
+        if (length <= 0 || _closed) return false;
         TryAttachSession(force: false);
         Buffer? buf = null;
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -88,9 +104,26 @@ internal sealed class WavePlayer : IDisposable
             Reclaim();
             if (_free.TryDequeue(out buf)) break;
             Thread.Sleep(1);
-            if (sw.ElapsedMilliseconds > 40) return; // drop the frame, keep the pipe moving
+            if (sw.ElapsedMilliseconds > 40)
+            {
+                // Drop the block, keep the pipe moving. A run of these means the
+                // device stopped completing buffers; record it instead of going
+                // silent with no evidence.
+                long dropped = Interlocked.Increment(ref _starvedBlocks);
+                long now = Environment.TickCount64;
+                long lastDone = Interlocked.Read(ref _lastCompletionMs);
+                if (dropped == 1 || dropped % 500 == 0
+                    || (now - lastDone >= 1000
+                        && now - Interlocked.Read(ref _lastStallLogMs) >= 5000))
+                {
+                    Interlocked.Exchange(ref _lastStallLogMs, now);
+                    Log($"starved: no free buffer after 40 ms, dropped block total={dropped} "
+                        + $"sinceLastCompletionMs={now - lastDone} queued={CountQueued()}");
+                }
+                return false;
+            }
         }
-        if (buf == null || _closed) return;
+        if (buf == null || _closed) return false;
 
         if (length > buf.Capacity) length = buf.Capacity;
         if (buf.Raw is null || buf.Raw.Length < length) buf.Raw = new byte[buf.Capacity];
@@ -98,17 +131,64 @@ internal sealed class WavePlayer : IDisposable
         buf.Length = length;
         WriteScaled(buf);
 
+        // A reused header must start clean. The old code left Prepared=true
+        // after a failed write and then overwrote the header on the next use;
+        // preparing an already-prepared header can fail and wedge that buffer.
         buf.Header = new Native.WAVEHDR { lpData = buf.Data, dwBufferLength = (uint)length };
-        if (Native.waveOutPrepareHeader(_hwo, ref buf.Header, (uint)Marshal.SizeOf<Native.WAVEHDR>()) == 0)
-            buf.Prepared = true;
-        if (Native.waveOutWrite(_hwo, ref buf.Header, (uint)Marshal.SizeOf<Native.WAVEHDR>()) == 0)
+        buf.Prepared = false;
+
+        uint headerBytes = (uint)Marshal.SizeOf<Native.WAVEHDR>();
+        int prepare = Native.waveOutPrepareHeader(_hwo, ref buf.Header, headerBytes);
+        if (prepare != 0)
         {
-            buf.Queued = true;
-        }
-        else
-        {
+            long failures = Interlocked.Increment(ref _prepareFailures);
+            if (failures == 1 || failures % 100 == 0)
+            {
+                Log($"waveOutPrepareHeader failed rc={prepare} total={failures}");
+            }
+
+            buf.Header = default;
             _free.Enqueue(buf);
+            return false;
         }
+        buf.Prepared = true;
+
+        int write = Native.waveOutWrite(_hwo, ref buf.Header, headerBytes);
+        if (write != 0)
+        {
+            long failures = Interlocked.Increment(ref _writeFailures);
+            if (failures == 1 || failures % 100 == 0)
+            {
+                Log($"waveOutWrite failed rc={write} total={failures} queued={CountQueued()}");
+            }
+
+            // Return the buffer to a known state: an unprepared header with no
+            // flags, so the next Play cannot inherit this failure.
+            Native.waveOutUnprepareHeader(_hwo, ref buf.Header, headerBytes);
+            buf.Prepared = false;
+            buf.Queued = false;
+            buf.Header = default;
+            _free.Enqueue(buf);
+            return false;
+        }
+
+        buf.Queued = true;
+        return true;
+    }
+
+    private int CountQueued()
+    {
+        int count = 0;
+        foreach (var b in _all)
+        {
+            if (b.Queued) count++;
+        }
+        return count;
+    }
+
+    private static void Log(string message)
+    {
+        Console.Error.WriteLine("wave out: " + message);
     }
 
     /// <summary>
@@ -302,14 +382,28 @@ internal sealed class WavePlayer : IDisposable
 
     private void Reclaim()
     {
+        uint headerBytes = (uint)Marshal.SizeOf<Native.WAVEHDR>();
         foreach (var b in _all)
         {
             if (b.Queued && (b.Header.dwFlags & Native.WHDR_DONE) != 0)
             {
-                Native.waveOutUnprepareHeader(_hwo, ref b.Header, (uint)Marshal.SizeOf<Native.WAVEHDR>());
+                int rc = Native.waveOutUnprepareHeader(_hwo, ref b.Header, headerBytes);
+                if (rc != 0)
+                {
+                    // Do not return a buffer the driver may still own; retry on
+                    // the next pass and leave a trace if it never recovers.
+                    long failures = Interlocked.Increment(ref _unprepareFailures);
+                    if (failures == 1 || failures % 100 == 0)
+                    {
+                        Log($"waveOutUnprepareHeader failed rc={rc} total={failures}");
+                    }
+                    continue;
+                }
+
                 b.Prepared = false;
                 b.Queued = false;
                 b.Header = default;
+                Interlocked.Exchange(ref _lastCompletionMs, Environment.TickCount64);
                 _free.Enqueue(b);
             }
         }
@@ -327,5 +421,8 @@ internal sealed class WavePlayer : IDisposable
             if (b.Data != IntPtr.Zero) Marshal.FreeHGlobal(b.Data);
         }
         Native.waveOutClose(_hwo);
+
+        Log($"closed: starved={StarvedBlocks} prepareFailures={PrepareFailures} "
+            + $"writeFailures={WriteFailures} unprepareFailures={Interlocked.Read(ref _unprepareFailures)}");
     }
 }

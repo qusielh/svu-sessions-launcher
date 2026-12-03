@@ -18,6 +18,7 @@ public sealed class LinktivitySessionConnection : ISessionConnection
     private readonly SessionEngine _engine = new();
     private readonly ViewportProtocol _viewport = new();
     private readonly VoicePlayback _voice = new();
+    private readonly VoicePriorityPolicy _voicePolicy = new();
     private readonly string _user;
     private readonly object _gate = new();
     private bool _hello;
@@ -36,6 +37,13 @@ public sealed class LinktivitySessionConnection : ISessionConnection
     private long _voiceBytes;
     private long _voiceFirstUnixMs;
     private long _voiceLastUnixMs;
+    private long _voiceAccepted;
+    private long _voiceSuppressed;
+    private long _voiceFlushes;
+
+    // The role a sender had when it was first seen, so a roster update that
+    // changes it is logged once instead of once per frame. Receive-thread only.
+    private readonly Dictionary<string, (bool IsHost, bool HostKnown)> _voiceSenderRoles = new();
 
     public LinktivitySessionConnection(string host, int port, string sessionId, string user,
         int width, int height, string? tapTarget = null)
@@ -195,6 +203,9 @@ public sealed class LinktivitySessionConnection : ISessionConnection
         long bytes = Interlocked.Read(ref _voiceBytes);
         long first = Interlocked.Read(ref _voiceFirstUnixMs);
         long last = Interlocked.Read(ref _voiceLastUnixMs);
+        long accepted = Interlocked.Read(ref _voiceAccepted);
+        long suppressed = Interlocked.Read(ref _voiceSuppressed);
+        long flushes = Interlocked.Read(ref _voiceFlushes);
         int helperPid = _voice.ProcessId;
 
         try
@@ -208,6 +219,7 @@ public sealed class LinktivitySessionConnection : ISessionConnection
 
         Log.Write(
             $"linktivity voice summary frames={frames} bytes={bytes} "
+            + $"accepted={accepted} suppressed={suppressed} flushes={flushes} "
             + $"first={FormatVoiceTime(first)} last={FormatVoiceTime(last)} helperPid={helperPid}");
     }
 
@@ -359,7 +371,7 @@ public sealed class LinktivitySessionConnection : ISessionConnection
     /// which extracts and decodes the TrueSpeech payload. No microphone or capture device is
     /// involved — this is listen-only.
     /// </summary>
-    private void OnVoiceFrame(byte[] frame)
+    private void OnVoiceFrame(byte[] frame, string sender)
     {
         if (frame is null || frame.Length == 0)
         {
@@ -376,7 +388,33 @@ public sealed class LinktivitySessionConnection : ISessionConnection
 
         try
         {
+            (bool isHost, bool hostKnown) = _engine.ResolveVoiceRole(sender);
+            NoteVoiceSenderRole(sender, isHost, hostKnown);
+
+            VoicePriorityDecision decision = _voicePolicy.Evaluate(
+                sender, isHost, hostKnown, Environment.TickCount64);
+
+            if (!decision.Accept)
+            {
+                long suppressed = Interlocked.Increment(ref _voiceSuppressed);
+                if (suppressed == 1 || suppressed % 500 == 0)
+                {
+                    // The sender is never named: a connection id is session-scoped
+                    // data and the count is enough to correlate with the summary.
+                    Log.Write($"voice priority: suppressed non-host frames={suppressed}");
+                }
+                return;
+            }
+
+            if (decision.Flush)
+            {
+                int flushed = _voice.Flush();
+                Interlocked.Increment(ref _voiceFlushes);
+                Log.Write($"voice priority: host resumed, flushed queued frames={flushed}");
+            }
+
             _voice.Submit(frame);
+            Interlocked.Increment(ref _voiceAccepted);
             if (Interlocked.Read(ref _voiceFrames) == 1)
             {
                 Log.Write($"linktivity voice first frame bytes={frame.Length} helperPid={_voice.ProcessId}");
@@ -386,6 +424,28 @@ public sealed class LinktivitySessionConnection : ISessionConnection
         {
             Log.Write($"linktivity voice failed: {exception.Message}");
         }
+    }
+
+    /// <summary>
+    /// Records the role the roster gave a voice sender and logs it only when that role changes.
+    /// This is the evidence that correlates an endpoint/frame count with the host stream without
+    /// writing a name, account, or frame body.
+    /// </summary>
+    private void NoteVoiceSenderRole(string sender, bool isHost, bool hostKnown)
+    {
+        var role = (isHost, hostKnown);
+        lock (_gate)
+        {
+            if (_voiceSenderRoles.TryGetValue(sender, out var previous) && previous == role)
+            {
+                return;
+            }
+
+            _voiceSenderRoles[sender] = role;
+        }
+
+        string label = isHost ? "Host" : hostKnown ? "Student" : "Unknown";
+        Log.Write($"linktivity voice sender role={label} hostKnown={hostKnown}");
     }
 
     private void OnViewerStopRequested()

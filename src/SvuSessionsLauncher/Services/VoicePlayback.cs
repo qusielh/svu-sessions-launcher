@@ -31,8 +31,12 @@ public sealed class VoicePlayback : IDisposable
     /// <summary>Record type byte: the payload is an ASCII command line.</summary>
     private const byte RecordCommand = 1;
 
-    /// <summary>Frames older than this many queued samples are dropped (≈ 15 s of audio).</summary>
-    private const int MaxQueuedAudio = 64;
+    // About 5.8 s of audio. The old value of 64 (about 15 s) let a stalled or
+    // doubled stream build a quarter-minute of stale audio before the first
+    // drop. The socket tap's worst 1 s burst in the 2026-12-03 capture was 11
+    // frames (2.6 s), so 24 still absorbs a normal network catch-up; anything
+    // older than that is no longer a live class.
+    private const int MaxQueuedAudio = 24;
 
     private readonly object _gate = new();
     private readonly object _queueGate = new();
@@ -207,6 +211,32 @@ public sealed class VoicePlayback : IDisposable
         }
 
         WriteRecord(RecordFrame, frame);
+    }
+
+    /// <summary>
+    /// Drops audio waiting in this process's queue and returns how many frames were removed.
+    /// The host-priority policy calls it when the tutor resumes after a non-host speaker: the
+    /// queue must not make the tutor wait behind several seconds of stale student audio. Frames
+    /// already written into the helper's stdin pipe cannot be recalled; the writer hands over
+    /// one record at a time and the helper's own device queue is a few 30 ms buffers, so the
+    /// residual cut is bounded by the pipe buffer rather than by this queue.
+    /// </summary>
+    public int Flush()
+    {
+        int dropped;
+        lock (_queueGate)
+        {
+            dropped = _audio.Count;
+            _audio.Clear();
+            Monitor.Pulse(_queueGate);
+        }
+
+        if (dropped > 0)
+        {
+            Log.Write($"voice playback: flushed queued frames={dropped}");
+        }
+
+        return dropped;
     }
 
     /// <summary>

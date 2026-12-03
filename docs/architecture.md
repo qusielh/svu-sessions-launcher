@@ -380,13 +380,32 @@ the helper's own Core Audio session, so they affect only the tutor's audio. The 
 0 to 300%; the session volume stops at 100%, so the helper applies software gain above that and
 keeps the session level at 1.0.
 
+More than one peer can send voice at the same time. The receive path used to forward every sender
+into the one real-time player; the 2026-12-03 capture showed two senders delivering 3,130 frames
+(about 751 s of audio) in a 470 s join, which overflowed the queue. `LinktivitySessionConnection`
+now resolves each frame's sender against the roster role and runs `VoicePriorityPolicy` before
+`VoicePlayback.Submit`. A `Host` frame is always accepted; while the host has spoken within
+2222 ms, non-host frames are suppressed; when the host is silent, one non-host may hold a turn;
+when the host resumes, queued non-host audio is flushed. If no host is in the roster, the policy
+accepts every stream and the first host frame flushes the degraded period. The policy is a pure
+class so the console harness can drive it without a socket or device.
+
+The playback queue caps at 24 frames (about 5.8 s of audio backlog), down from 64 (about 15 s).
+The cap is a burst ceiling, not the normal playout delay: the helper keeps four 30 ms buffers, so
+normal delay is one frame plus about 120 ms. The cap absorbs the measured 2.6 s one-second burst;
+a longer stall is still dropped oldest-first. The helper reports starvation
+(`wave out: starved`), prepare/write/unprepare failures, decoder failures and ACM reopens, and a
+close summary; `--stress` exercises the device path without a session.
+
 The member list shows three peer voice states: no voice capability (slashed microphone), voice
 available but idle (speaker), and talking (accent microphone for 2222 ms after the last inbound
 voice frame). This matches the vendor's `voice_chat.gif`/`micapplet.gif`/`spacer.gif` set. The
 idle state comes from roster field 49 position 2, a static capability bit; it does not mean the
 microphone is open. The server's 2001/2002/3009 control frames never paint a remote peer's icon,
 and a remote mute is not broadcast, so the client records the voice-control lifecycle separately
-and does not claim a live microphone it cannot observe (ADR-036).
+and does not claim a live microphone it cannot observe (ADR-036). Suppressed non-host frames still
+mark the sender as talking, so the student icon can light while the frame is intentionally not
+played; the indicator remains arrival-based until a playback-driven indicator exists (R-10).
 
 The launcher never opens a microphone. The 2017 client had student mute and tutor force-mute, but
 starting a broadcast switched every student microphone on by default, and the student audio path

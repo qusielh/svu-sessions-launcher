@@ -86,7 +86,8 @@ install can keep serving the previous copy from the WebView2 cache.
 | `VendorHandshake.cs` | The vendor's fixed "SSL" preamble. Not TLS. |
 | `Message.cs` | One 16-byte-header wire frame, flags, compression, and obfuscation helpers. |
 | `Messages.cs` | Builders and parsers for join, heartbeat, roster, chat, voice, and viewport frames. Field order is protocol-critical. |
-| `SessionEngine.cs` | The student session: join, roster, public chat, voice frames, viewport dispatch, and lifecycle, including the 30-second vendor HEART_BEAT that holds an application-idle link. Peer voice status is field-49 capability plus the vendor 2222 ms talk window; 2001/2002/3009 index-2 frames track the voice-control lifecycle without painting a remote mic (ADR-036). |
+| `SessionEngine.cs` | The student session: join, roster, public chat, voice frames, viewport dispatch, and lifecycle, including the 30-second vendor HEART_BEAT that holds an application-idle link. Peer voice status is field-49 capability plus the vendor 2222 ms talk window; 2001/2002/3009 index-2 frames track the voice-control lifecycle without painting a remote mic (ADR-036). The voice event carries the sender, and `ResolveVoiceRole` maps it to the roster `Host`/`User` role without allocating a peer list. |
+| `VoicePriorityPolicy.cs` | Pure host-priority decision for concurrent voice senders: host always accepted, non-host suppressed while the host has spoken within 2222 ms, one non-host turn while the host is silent, flush on host resume, and accept-all while the roster names no host. |
 | `ChatTextDiagnostics.cs` | Counts-only classifier for inbound chat text used by the S-01 diagnostic. It separates literal U+003F on the wire from U+FFFD inserted by the UTF-8 decoder and never stores the message. |
 | `ViewportProtocol.cs` | Decodes the screen-share command stream into a persistent BGRA buffer, with validated geometry and 64-bit tile arithmetic. |
 | `BufferConversion.cs` | Little-endian integers and length-prefixed strings for the wire format. |
@@ -118,9 +119,9 @@ install can keep serving the previous copy from the WebView2 cache.
 | `ISessionConnection.cs` | The narrow session surface the chat/viewer depend on, plus `ViewportFrame`. |
 | `ISessionLauncher.cs` | Session-opening contract and `SessionLaunchException`. |
 | `LinktivitySessionLauncher.cs` | Host derivation, port 443, retry wrapper construction. |
-| `LinktivitySessionConnection.cs` | Adapts engine events to the chat page's JSON; owns voice playback. Counts voice frames and bytes per connection, logs the first frame with the helper PID, and logs a dispose summary with first/last frame time. |
+| `LinktivitySessionConnection.cs` | Adapts engine events to the chat page's JSON; owns voice playback and the host-priority evaluation. Counts voice frames and bytes per connection, logs the sender role once, suppression/flush counts, the first frame with the helper PID, and a dispose summary with accepted/suppressed/flushes and first/last frame time. |
 | `RetryingSessionConnection.cs` | Silent join retries, per-attempt timeout, synthetic `retrying` / `joinFailed` events, and attempt-boundary logs with elapsed time, exit code, offline/live state, and retry budget. |
-| `VoicePlayback.cs` | Launches and feeds the x86 helper; mute and volume commands on a separate pipe. Logs helper exit, queue overflow, and blocked writes without logging frame payloads. |
+| `VoicePlayback.cs` | Launches and feeds the x86 helper; 24-frame backlog cap and `Flush()` for host resume; mute and volume commands on a separate pipe. Logs helper exit, queue overflow, blocked writes, and flush counts without logging frame payloads. |
 | `SvuDownloadClient.cs` | WebForms scraping for the recordings page: cookies, hidden fields, cascade posts, row parsing, multi-file link extraction, Range-resume downloads, and an internal base-URL constructor for tests. |
 | `AvailabilityCache.cs` | Persistent per-session availability answers in `availability.json`: U+001F key over the filter fields plus class order and date, 12 h positive / 15 min negative TTL, 4,000-entry cap, atomic write, and a cold cache for a corrupt or wrong-schema file. |
 | `RangeObservableCollection.cs` | `ObservableCollection` with an efficient range add. |
@@ -149,9 +150,9 @@ install can keep serving the previous copy from the WebView2 cache.
 
 | Path | Purpose |
 | --- | --- |
-| `Program.cs` | Reads length-prefixed records from stdin, decodes frames, and dispatches playback/control commands. |
-| `TrueSpeechDecoder.cs` | Wraps the OS TrueSpeech ACM codec. |
-| `WavePlayer.cs` | `waveOut` playback with a small buffer queue. |
+| `Program.cs` | Reads length-prefixed records from stdin, decodes frames, and dispatches playback/control commands. `--stress <sec>` / `--double` exercise the real device path without a session. |
+| `TrueSpeechDecoder.cs` | Wraps the OS TrueSpeech ACM codec; logs prepare/convert/empty failures and reopens the stream after a failure. |
+| `WavePlayer.cs` | `waveOut` playback with a four-buffer queue; counts starved/prepare/write/unprepare blocks, resets a failed header, and writes a close summary. |
 | `SessionVolume.cs` | Core Audio per-process mute and volume for the helper's own session. |
 | `Native.cs` | P/Invoke declarations for ACM, `waveOut`, and Core Audio. |
 | `SvuVoiceHelper.csproj` | x86 target, framework-dependent, invariant globalization. |
