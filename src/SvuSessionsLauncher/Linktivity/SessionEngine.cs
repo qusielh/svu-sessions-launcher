@@ -732,9 +732,18 @@ public sealed class SessionEngine : IDisposable
 
     private void EmitChat(string[] fields, bool fromArchive)
     {
+        string timestamp = At(fields, 0);
+#if SVU_TAP
+        // Measurement-only timestamp evidence. Field 0 is the sender's Java
+        // Date.toString() value. Logging it without the user or text separates
+        // a server/archive timestamp from a local conversion defect; a normal
+        // Release build has no SVU_TAP and never writes this line.
+        string stamp = timestamp.Length > 80 ? timestamp[..80] : timestamp;
+        Log.Write($"chat stamp raw=\"{stamp}\" archive={fromArchive}");
+#endif
         ChatReceived?.Invoke(new SessionChat
         {
-            Timestamp = At(fields, 0),
+            Timestamp = timestamp,
             User = At(fields, 1),
             Connection = At(fields, 2),
             Text = At(fields, 3),
