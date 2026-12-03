@@ -100,8 +100,21 @@ public sealed class LinkConnection : IDisposable
         {
             // One ASCII line before the vendor handshake. The tap consumes it and
             // never forwards it; the session bytes after it stay byte-identical.
-            byte[] preamble = Encoding.ASCII.GetBytes($"SVU-TAP {_tapTarget}\n");
+            // The wire form is three space-separated tokens ("SVU-TAP host port");
+            // _tapTarget stores the real endpoint as host:port for reuse, so split
+            // it rather than sending the colon form the tap would reject.
+            int split = _tapTarget.LastIndexOf(':');
+            string targetHost = split > 0 ? _tapTarget[..split] : _tapTarget;
+            string targetPort = split > 0 ? _tapTarget[(split + 1)..] : "";
+            byte[] preamble = Encoding.ASCII.GetBytes($"SVU-TAP {targetHost} {targetPort}\n");
             socket.Send(preamble);
+            Log.Write($"tap preamble sent target={_tapTarget}");
+        }
+        else if (_tapTarget != null)
+        {
+            Log.Write(
+                $"tap preamble skipped host={host} port={port} " +
+                $"tapHost={_tapHost} tapPort={_tapPort}");
         }
         // A connected socket is not a live server. Bound every synchronous read
         // and write so a silent peer fails the attempt instead of holding the
