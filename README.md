@@ -72,6 +72,24 @@ build.
 The old chat was locked to its own small window. The new one resizes with the app and keeps the
 same session history and protocol. Student usernames and avatar initials are blurred in both.
 
+### Live session
+
+![A live class on 2026-12-04: the shared broadcast, session chat, and member list](docs/images/live-session-overview.png)
+
+The 2026-12-04 class: the tutor's shared PDF on the left, the session chat and member list on the
+right. Other participants' names and avatars are blurred; the signed-in student's own messages stay
+visible with the account suffix masked.
+
+![Live session chat and member list](docs/images/live-session-chat.png)
+
+Live chat and the member list. Other participants and their avatars are blurred. The Arabic
+layout, message times, and sender styling are as rendered by the client.
+
+![The session viewer showing the tutor's shared desktop](docs/images/live-session-viewer.png)
+
+The session viewer at the broadcast's native 1:1 size, with the 1.25x/1.5x/2x/Max presets and the
+session volume control.
+
 ## What it does
 
 - Sign in, browse programmes, courses, and sessions, then join in-process.
