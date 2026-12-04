@@ -218,8 +218,9 @@ public sealed class VoicePlayback : IDisposable
     /// The host-priority policy calls it when the tutor resumes after a non-host speaker: the
     /// queue must not make the tutor wait behind several seconds of stale student audio. Frames
     /// already written into the helper's stdin pipe cannot be recalled; the writer hands over
-    /// one record at a time and the helper's own device queue is a few 30 ms buffers, so the
-    /// residual cut is bounded by the pipe buffer rather than by this queue.
+    /// one record at a time and the helper queues one 240 ms buffer per frame (about 960 ms of
+    /// device ring), so the residual cut is bounded by the pipe buffer plus that ring rather
+    /// than by this queue.
     /// </summary>
     public int Flush()
     {

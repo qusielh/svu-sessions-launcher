@@ -29,10 +29,10 @@ namespace SvuVoiceHelper;
 ///   --file &lt;log&gt;     read captured frames from a session-debug.log and (play or --wav).
 ///   --probe           print every render session's pid, volume and mute state.
 ///   --stress &lt;sec&gt;    play a quiet 440 Hz tone through waveOut at real time and report
-///                     starvation/failure counters; add --double to feed two blocks per
-///                     30 ms tick, the input rate of two simultaneous senders, and --gc to
-///                     request a compacting GC about once per second (the header-move
-///                     condition behind the 2026-12-03 device wedge).
+///                     starvation/failure counters; add --frame to feed the live 240 ms
+///                     voice-frame unit instead of 30 ms codec blocks, --double to feed two
+///                     units per tick, and --gc to request a compacting GC about once per
+///                     second (the header-move condition behind the 2026-12-03 device wedge).
 /// </summary>
 internal static class Program
 {
@@ -52,6 +52,7 @@ internal static class Program
         int stressSeconds = 0;
         bool doubleStream = false;
         bool forceGc = false;
+        bool frameMode = false;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -68,12 +69,13 @@ internal static class Program
                     break;
                 case "--double": doubleStream = true; break;
                 case "--gc": forceGc = true; break;
+                case "--frame": frameMode = true; break;
             }
         }
 
         if (stressSeconds > 0)
         {
-            return RunStress(stressSeconds, doubleStream, forceGc);
+            return RunStress(stressSeconds, doubleStream, forceGc, frameMode);
         }
 
         try
@@ -163,16 +165,21 @@ internal static class Program
     /// <summary>
     /// Plays a synthetic tone through the real <see cref="WavePlayer"/> for a bounded time.
     /// This isolates the Windows audio path from the socket, the TrueSpeech decoder, and the
-    /// launcher queue. <paramref name="doubleStream"/> feeds two 30 ms blocks per tick, matching
-    /// two simultaneous senders; a healthy single-stream run reports zero starvation.
-    /// <paramref name="forceGc"/> requests a compacting GC about once per second. That is the
-    /// condition that moves an unpinned managed <c>WAVEHDR</c> while WinMM still owns its
-    /// address, so it turns the 2026-12-03 device wedge into a one-minute reproduction.
+    /// launcher queue. <paramref name="doubleStream"/> feeds two blocks per tick, matching two
+    /// simultaneous senders; a healthy single-stream run reports zero starvation.
+    /// <paramref name="frameMode"/> feeds the live 240 ms voice-frame unit; without it the
+    /// 30 ms codec-block unit is used. <paramref name="forceGc"/> requests a compacting GC
+    /// about once per second. That is the condition that moves an unpinned managed
+    /// <c>WAVEHDR</c> while WinMM still owns its address, so it turns the 2026-12-03 device
+    /// wedge into a one-minute reproduction.
     /// </summary>
-    private static int RunStress(int seconds, bool doubleStream, bool forceGc)
+    private static int RunStress(int seconds, bool doubleStream, bool forceGc, bool frameMode)
     {
-        const int blockMs = 30;
-        const int blockBytes = blockMs * 16; // 8 kHz, 16-bit mono = 16 bytes/ms
+        // The live path queues one 240 ms voice frame per device buffer (eight
+        // 32-byte TrueSpeech blocks). The default 30 ms block mode is the old
+        // codec-block feed and remains the finer-grained device check.
+        int blockMs = frameMode ? 240 : 30;
+        int blockBytes = blockMs * 16; // 8 kHz, 16-bit mono = 16 bytes/ms
         var block = new byte[blockBytes];
         for (int i = 0; i < blockBytes; i += 2)
         {
@@ -278,19 +285,25 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>One decoded voice frame: 240 ms at 8 kHz / 16-bit mono (3,840 PCM bytes).</summary>
+    private const int PcmFrameBytes = 240 * 16;
+
     private static void PlayPayload(byte[] buffer, int offset, int count, TrueSpeechDecoder decoder, IntPtr pDst,
         WavePlayer? player, BinaryWriter? bw, ref long pcmTotal, bool muted, float gain)
     {
         byte[] payload = ExtractCodecPayload(buffer, offset, count);
-        for (int off = 0; off + TrueSpeechDecoder.CompressedBlockSize <= payload.Length; off += TrueSpeechDecoder.CompressedBlockSize)
+        if (player == null)
         {
-            int used = decoder.DecodeBlock(payload.AsSpan(off, TrueSpeechDecoder.CompressedBlockSize), pDst, 65536);
-            if (used <= 0) continue;
-            pcmTotal += used;
-            byte[] pcm = new byte[used];
-            Marshal.Copy(pDst, pcm, 0, used);
-            if (bw != null)
+            // File capture has no device ring; a block at a time keeps the same
+            // WAV bytes and still writes whatever a partial decode produced.
+            for (int off = 0; off + TrueSpeechDecoder.CompressedBlockSize <= payload.Length; off += TrueSpeechDecoder.CompressedBlockSize)
             {
+                int used = decoder.DecodeBlock(payload.AsSpan(off, TrueSpeechDecoder.CompressedBlockSize), pDst, 65536);
+                if (used <= 0) continue;
+                pcmTotal += used;
+                byte[] pcm = new byte[used];
+                Marshal.Copy(pDst, pcm, 0, used);
+
                 // File output is a straight capture: bake the gain in.
                 if (muted || gain <= 0f)
                 {
@@ -301,14 +314,50 @@ internal static class Program
                     ApplyGain(pcm, gain);
                 }
 
-                bw.Write(pcm);
+                bw?.Write(pcm);
             }
-            else if (player != null)
+            return;
+        }
+
+        // Live playback queues one buffer per voice frame, not per 32-byte codec
+        // block. Eight blocks decode to the 240 ms frame the ring is sized for
+        // (4 x 240 ms = 960 ms); feeding 30 ms blocks gave it only 120 ms, which
+        // is why a modest device stall dropped about 1,000 blocks in the
+        // 2026-12-04 live session. A payload longer than one frame flushes at
+        // each 240 ms boundary so latency and memory stay bounded.
+        byte[] frame = new byte[PcmFrameBytes];
+        int frameLength = 0;
+        for (int off = 0; off + TrueSpeechDecoder.CompressedBlockSize <= payload.Length; off += TrueSpeechDecoder.CompressedBlockSize)
+        {
+            int used = decoder.DecodeBlock(payload.AsSpan(off, TrueSpeechDecoder.CompressedBlockSize), pDst, 65536);
+            if (used <= 0) continue;
+            pcmTotal += used;
+
+            if (frameLength > 0 && frameLength + used > frame.Length)
             {
-                // Live playback keeps the unscaled PCM; the player applies the
-                // current gain state (session volume, plus software above 100%).
-                player.Play(pcm, pcm.Length);
+                player.Play(frame, frameLength);
+                frameLength = 0;
             }
+
+            if (used > frame.Length)
+            {
+                // Not reachable with 32-byte TrueSpeech blocks; play the whole
+                // unit rather than truncating an unexpected codec result.
+                byte[] large = new byte[used];
+                Marshal.Copy(pDst, large, 0, used);
+                player.Play(large, large.Length);
+                continue;
+            }
+
+            Marshal.Copy(pDst, frame, frameLength, used);
+            frameLength += used;
+        }
+
+        if (frameLength > 0)
+        {
+            // The player applies the current gain state (session volume plus
+            // software above 100%), so the PCM stays unscaled here.
+            player.Play(frame, frameLength);
         }
     }
 
