@@ -50,6 +50,39 @@ were real and the fixes are in this build.
   a switch.
 - **The theme drawer left a one-tile orphan row** and kept stale light/dark labels after a language
   switch. It now shows twelve presets in four fixed columns and rebuilds the labels live.
+- **Tutor audio could wedge after a garbage collection.** WinMM keeps a `WAVEHDR` pointer until
+  the buffer completes. A compacting GC could move a managed header, lose `WHDR_DONE`, and leave
+  all four buffers queued forever with no error. All four headers now live in one pinned blittable
+  array, and the waveOut calls take `IntPtr`. `SvuVoiceHelper --stress 60 --gc` reports no
+  starvation or prepare/write failures while forcing about one compacting collection per second.
+- **Two students talking at once overflowed the tutor audio.** The 64-frame queue filled and
+  dropped 1,536 frames in one 470-second session. The player now gives the host priority: host
+  frames always play, a non-host stream is held while the host speaks, one non-host may hold a
+  turn while the host is silent, and queued non-host audio is flushed when the host resumes. The
+  cap is 24 frames (about 5.8 seconds), a burst ceiling rather than normal latency. A 35-minute
+  live session with two student senders confirmed 40 suppressed non-host frames, no starvation
+  after the first block, and no permanent queue wedge; the drops that did occur followed upstream
+  traffic gaps.
+- **Chat times could jump an hour.** The vendor stamp is a Java `Date.toString()`; the wall clock
+  is the recorded time, but the zone token is sometimes wrong. Applying `EST` to a local
+  `21:54:12 EST` moved it to the next morning, while ignoring a genuine `EET` left `21:01:31` an
+  hour early. A recognized fixed offset is now applied only when the converted local time is not
+  later than the archive load plus five minutes; otherwise the sender's wall clock is kept.
+  Ambiguous abbreviations keep the wall clock, and a missing or malformed stamp renders no time.
+- **A slow schedule load could show today's sessions as the term.** The loader fell back to
+  another option to keep something on screen, so a timeout could present a handful of rows as the
+  complete term. It now fails the selected load with Retry; a short list that looks complete is
+  worse than an explicit error.
+- **The same session row changed height between Arabic and English.** An Arabic-only weight rule
+  made the tutor and date lines bolder and two pixels taller, and the longer localized date ate
+  the fixed gap before the status badge. Both scripts now keep weight 400, and the date is
+  end-aligned so the date-to-status gap stays constant.
+- **The first window hard-cut, and the chat prewarm could stutter.** The studio and sign-in now
+  use the same dissolve as every later transition. The hidden chat prewarm starts after the studio
+  paints, so two WebView surfaces never paint for the first time together.
+- **A released click could latch a resize.** The resize grip now starts the native resize loop
+  only while the physical primary button is still down, and a release watchdog cancels the loop
+  if the button-up is lost.
 
 ## What was kept
 
