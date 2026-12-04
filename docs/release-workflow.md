@@ -9,10 +9,16 @@ apart.
 
 The project uses semantic versioning with a beta suffix:
 
-- `3.0.0-beta.1` — the first public beta (published).
-- `3.0.0-beta.2` — the in-place updater and the viewer fix (next beta).
+- `3.0.0-beta.1` — the first public beta (retired; its release and tag were removed after
+  `3.0.0-beta.2` passed verification).
+- `3.0.0-beta.2` — the current public release. It adds the in-place updater, the exact viewer
+  presets, and the December session-reliability fixes.
 - `3.0.0` — first stable release.
 - `3.0.1` — patch after stable.
+
+Only one public release exists at a time. A new version is published and verified first, then the
+previous release and its remote tag are removed. Beta.1 was retired only after beta.2's assets,
+silent install, fresh-clone build, and public downloads were checked.
 
 The version has two sources of truth:
 
@@ -21,7 +27,7 @@ The version has two sources of truth:
 
 `build-release.ps1` and `build-installer.ps1` read the project version and use it in the asset
 names, so those two must match. Release notes and the Git tag use the same string with a `v`
-prefix (`v3.0.0-beta.1`).
+prefix (`v3.0.0-beta.2`).
 
 The installer's executable properties need a four-part numeric version, so `build-version.ps1`
 derives it from the project version and `build-installer.ps1` passes it to Inno:
@@ -41,23 +47,40 @@ derived value.
 
 ## Branch and commit style
 
-- Work on `main` for small changes; use a short-lived branch for a feature that touches several
-  areas.
+`main` is the public line and the release line. Every approved fix lands as its own commit, in the
+order it was verified, with the code, comments, README, and docs that belong to it.
+
+- Do not accumulate fixes and land them later as one release commit. A release is a tag on the
+  line, not a squash of it. If a regression appears later, the history must identify one change
+  and its reason.
 - One logical change per commit. Do not mix a UI fix, a protocol change, and a documentation
   rewrite in one commit.
-- Commit messages are imperative and scoped: `Fix downloads table header alignment`,
-  `Document Linktivity transport limits`, `Add AppPaths`.
+- Stage explicit paths. `git add -A` can sweep a local log, a private note, or a generated file
+  into the public repository; `git status --short` must show only the files this change owns.
+- Commit messages are imperative and scoped: `fix(downloads): keep uncached rows mapped`,
+  `docs(update): record the release contract`. The body states why, what changed, the
+  alternatives considered, and the verification.
+- Documentation changes in the same commit as the behavior they describe when the behavior and
+  its description are one change; a later docs-only correction may be its own commit.
 - Keep generated files, logs, local settings, and screenshots that are not part of the docs out
   of commits.
-- Before a release, `git status` should show only intentional changes.
+- A long feature may use a short-lived branch, but it is fast-forwarded or its commits are
+  cherry-picked one at a time. Do not merge with a merge commit or squash the public line.
+- Never push a private development branch, its audit documents, or an account identifier to the
+  public repository. The public tree is code plus the user-facing docs that are already here.
 
 ## Pre-flight checklist
 
 Run this before touching the version:
 
 - [ ] The owner explicitly approved this public release — a new tag, or a replacement of the
-      `v3.0.0-beta.1` build/assets. Without that approval, stop here; the public repository keeps
-      its single release (ADR-037).
+      current release's build/assets. Without that approval, stop here; the public repository
+      keeps its single release. Never add or replace a release on your own judgment.
+- [ ] The previous release stays published until this one passes every check below. Retire it
+      only afterwards, so students always have a working download.
+- [ ] If the change touches sign-in, the session list, audio, chat, sharing, or the viewer, the
+      affected flow was exercised in a real session, or the remaining live check is stated
+      honestly in the release notes.
 - [ ] `dotnet build SvuSessionsLauncher.slnx -c Release` is clean (0 warnings, 0 errors).
 - [ ] `dotnet run --project .\tmp\update-harness\UpdateHarness.csproj -c Release --nologo` reports
       93 checks, 0 failures (or the current count after a deliberate harness change).
@@ -111,7 +134,8 @@ For a new release:
 1. Edit `<Version>` in `src/SvuSessionsLauncher/SvuSessionsLauncher.csproj`.
 2. Edit the bold version line in `README.md`.
 3. Add or update release notes (see the template below).
-4. Commit: `Release 3.0.0-beta.1`.
+4. Commit the bump as `release(version): <version>`, or let the feature commit that introduces the
+   version carry it. Never hide the bump inside an unrelated fix.
 
 For a documentation-only change that does not alter the binary, do not bump the version and do
 not publish a new asset. Push the docs and update the existing release notes only if the release
@@ -170,8 +194,8 @@ Use `.\build-release.ps1` alone only when you need the portable zip without the 
 Installed copies adopt a release through the in-app updater, so every publish must keep this
 contract:
 
-- The tag is a newer semantic version than the running build (`v3.0.0-beta.2` beats
-  `3.0.0-beta.1`). A same-version republish never triggers the check; a code change needs a new
+- The tag is a newer semantic version than the running build (`v3.0.0-beta.3` beats
+  `3.0.0-beta.2`). A same-version republish never triggers the check; a code change needs a new
   version.
 - The release has `SVU-Sessions-Launcher-<version>-win-x64-setup.exe` and `SHA256SUMS.txt`.
   `build-installer.ps1` writes both; `SHA256SUMS.txt` must contain the setup's line in the
@@ -234,34 +258,51 @@ Check the installer:
       exits.
 - [ ] The installer does not request elevation and does not install runtimes itself.
 
-## Step 6 — Commit, tag, and push
+## Step 6 — Tag and push the verified line
+
+The approved fixes are already commits on `main`; do not create a catch-all release commit now.
+Check the line first:
 
 ```powershell
-git add -A
-git commit -m "Release 3.0.0-beta.1"
-git push origin main
-
-git tag -a v3.0.0-beta.1 -m "SVU Sessions Launcher 3.0.0-beta.1"
-git push origin v3.0.0-beta.1
+git status --short          # only intentional files
+git log --oneline origin/main..main
 ```
 
-Use an annotated tag. The tag must point at the same commit that produced the artifacts.
+Tag the final verified commit and push only `main` and that tag:
+
+```powershell
+$version = '3.0.0-beta.2'
+git tag -a "v$version" -m "SVU Sessions Launcher $version"
+git push origin main
+git push origin "v$version"
+```
+
+Use an annotated tag. The tag points at the source that produced the published artifacts. A
+documentation-only commit may be tagged after the artifact build only when `build-installer.ps1`
+copies none of the changed files and a clean build from the tag still succeeds; otherwise rebuild
+from the tagged line and re-verify. `v3.0.0-beta.2` was tagged at a docs commit after the binary
+build, and a fresh clone of the tag built with 0 warnings and 0 errors.
+
+Never push with `--tags`; it publishes every local tag, including private ones. Push the one tag
+by name.
 
 ### Republishing an existing beta version
 
-Sometimes the version must stay the same because the code did not change, but the packaging,
-documentation, or screenshots did. For example, a beta may gain a setup installer and corrected
-release notes while its binary source stays identical.
+Sometimes the current version must stay the same because the code did not change, but the
+packaging, documentation, or screenshots did. Republish only the current release, and only with
+owner approval; republishing never restores a retired version.
 
-If the source changed, the old tag and release must be removed first, because a published tag must
-never silently point at different content:
+If the source changed, remove the old release and tag first, because a published tag must never
+silently point at different content:
 
 ```powershell
-gh release delete v3.0.0-beta.1 --yes --cleanup-tag
-git push origin :refs/tags/v3.0.0-beta.1   # only if the remote tag still exists
+$version = '3.0.0-beta.2'
+gh release delete "v$version" --yes --cleanup-tag
+git push origin ":refs/tags/v$version"   # only if the remote tag still exists
 ```
 
-Then rebuild, recreate the tag at the new commit, and publish again.
+Then rebuild, recreate the tag at the new commit, and publish again. A retired version stays
+retired: its release page is removed and its download links are not revived.
 
 ## Step 7 — Publish the GitHub release
 
@@ -269,7 +310,7 @@ Write the notes to a file so they can be reviewed before publishing. The reposit
 final text under `docs/releases/`; the template is at the end of this file. A short form:
 
 ```markdown
-## SVU Sessions Launcher 3.0.0-beta.1
+## SVU Sessions Launcher <version>
 
 Beta software. The main flows work; bugs are expected.
 
@@ -301,19 +342,20 @@ Beta software. The main flows work; bugs are expected.
 - TrueSpeech ACM codec for tutor voice
 
 ### Assets
-- `SVU-Sessions-Launcher-3.0.0-beta.1-win-x64-setup.exe` — SHA256: `<hash>`
-- `SVU-Sessions-Launcher-3.0.0-beta.1-win-x64.zip` — SHA256: `<hash>`
+- `SVU-Sessions-Launcher-<version>-win-x64-setup.exe` — SHA256: `<hash>`
+- `SVU-Sessions-Launcher-<version>-win-x64.zip` — SHA256: `<hash>`
 ```
 
-Publish a new release with both assets:
+Publish a new release with both assets and the checksum file:
 
 ```powershell
-gh release create v3.0.0-beta.1 `
-  .\dist\SVU-Sessions-Launcher-3.0.0-beta.1-win-x64-setup.exe `
-  .\dist\SVU-Sessions-Launcher-3.0.0-beta.1-win-x64.zip `
-  .\dist\SHA256SUMS.txt `
-  --title "SVU Sessions Launcher 3.0.0-beta.1" `
-  --notes-file .\docs\releases\3.0.0-beta.1.md
+$version = '3.0.0-beta.2'
+gh release create "v$version" `
+  ".\dist\SVU-Sessions-Launcher-$version-win-x64-setup.exe" `
+  ".\dist\SVU-Sessions-Launcher-$version-win-x64.zip" `
+  ".\dist\SHA256SUMS.txt" `
+  --title "SVU Sessions Launcher $version" `
+  --notes-file ".\docs\releases\$version.md"
 ```
 
 ### Beta visibility
@@ -333,14 +375,15 @@ For a stable release, use the same flow and remove "beta" from the title.
 ### Replace assets on an existing release
 
 ```powershell
-gh release upload v3.0.0-beta.1 `
-  .\dist\SVU-Sessions-Launcher-3.0.0-beta.1-win-x64-setup.exe `
-  .\dist\SVU-Sessions-Launcher-3.0.0-beta.1-win-x64.zip `
-  .\dist\SHA256SUMS.txt `
+$version = '3.0.0-beta.2'
+gh release upload "v$version" `
+  ".\dist\SVU-Sessions-Launcher-$version-win-x64-setup.exe" `
+  ".\dist\SVU-Sessions-Launcher-$version-win-x64.zip" `
+  ".\dist\SHA256SUMS.txt" `
   --clobber
 
-gh release edit v3.0.0-beta.1 `
-  --notes-file .\docs\releases\3.0.0-beta.1.md
+gh release edit "v$version" `
+  --notes-file ".\docs\releases\$version.md"
 ```
 
 `--clobber` replaces an asset with the same filename. State the replacement in the notes.
@@ -360,7 +403,11 @@ gh release edit v3.0.0-beta.1 `
 - [ ] README images render on GitHub (relative `docs/images/...` paths, committed files). Release
       notes may use a `raw.githubusercontent.com` URL because they are not repository content.
 - [ ] The README download link points at the new release.
-- [ ] The old release/tag is gone if this was a code-changing same-version republish.
+- [ ] Exactly one public release remains. `gh release list` shows only the new version and
+      `git ls-remote --tags origin` shows only its tag. The previous release and remote tag are
+      retired only after every check above passed.
+- [ ] For a same-version republish, the release and tag were deleted before the new tag was
+      created, and the notes state that the assets were replaced.
 - [ ] No credentials, logs, or personal data are attached to the release.
 
 ## Patch workflow (after stable)
@@ -419,10 +466,16 @@ is the source for `gh release create --notes-file`, and it stays in the reposito
 
 ## What not to do
 
+- Do not land a batch of approved fixes as one `Release <version>` commit. Each fix is its own
+  commit; the release is a tag on that line.
 - Do not publish a zip or setup that was not produced by `build-installer.ps1` (or
   `build-release.ps1` for the zip alone) from the tagged source.
 - Do not reuse a version for different code once users may have downloaded it. A packaging-only
   refresh may keep the version; a code change needs a new one.
+- Do not run `git add -A` or `git push --tags`; both can publish files or tags that were never
+  reviewed.
+- Do not push a private development branch, its audit documents, or an account identifier to the
+  public repository.
 - Do not hide a beta from `releases/latest` by reflex; this project publishes betas without the
   prerelease flag so students can find them, and states beta status in the title and notes.
 - Do not commit `settings.json`, `credentials.dat`, `error.log`, `responses/`, `catalog.json`,
