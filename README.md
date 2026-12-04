@@ -1,6 +1,6 @@
 # SVU Sessions Launcher
 
-**3.0.0-beta.1** — an unofficial Windows client for Syrian Virtual University online sessions.
+**3.0.0-beta.2** — an unofficial Windows client for Syrian Virtual University online sessions.
 
 It replaces the 2017 VB6 launcher with a .NET 10 and WebView2 app. Sign in, browse programmes and
 sessions, join a live session, use chat and the shared screen, and download recordings, in English
@@ -12,16 +12,17 @@ Reports with a log file are welcome in
 
 ## Download
 
-The [Releases](https://github.com/qusielh/svu-sessions-launcher/releases) page has two downloads
-and a checksum file:
+The latest [release](https://github.com/qusielh/svu-sessions-launcher/releases/latest) has two
+downloads and a checksum file:
 
-- `SVU-Sessions-Launcher-3.0.0-beta.1-win-x64-setup.exe` — recommended. Per-user install, Start
+- `SVU-Sessions-Launcher-3.0.0-beta.2-win-x64-setup.exe` — recommended. Per-user install, Start
   Menu shortcuts, and an uninstaller.
-- `SVU-Sessions-Launcher-3.0.0-beta.1-win-x64.zip` — portable. Extract it and run
+- `SVU-Sessions-Launcher-3.0.0-beta.2-win-x64.zip` — portable. Extract it and run
   `SvuSessionsLauncher.exe`.
 
 The release also publishes `SHA256SUMS.txt`; compare it after download. The in-app updater
-requires the setup's line in that file.
+requires the setup's line in that file. Older betas stay published beside the current one, so
+`3.0.0-beta.1` remains available if a newer build misbehaves.
 
 Windows 10 or 11 x64, the .NET 10 Desktop Runtime (x64), and the WebView2 Runtime are required.
 Tutor voice also needs the .NET 10 Runtime (x86) and the TrueSpeech codec. The installer checks

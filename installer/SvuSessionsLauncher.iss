@@ -3,10 +3,10 @@
 ; The installer is per-user: no administrator rights, no silent runtime installs.
 
 #ifndef AppVersion
-  #define AppVersion "3.0.0-beta.1"
+  #define AppVersion "3.0.0-beta.2"
 #endif
 #ifndef VersionInfoVersion
-  #define VersionInfoVersion "3.0.0.1"
+  #define VersionInfoVersion "3.0.0.2"
 #endif
 #ifndef StageDir
   #define StageDir "..\dist\stage"

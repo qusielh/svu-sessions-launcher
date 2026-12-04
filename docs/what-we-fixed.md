@@ -50,6 +50,11 @@ were real and the fixes are in this build.
   a switch.
 - **The theme drawer left a one-tile orphan row** and kept stale light/dark labels after a language
   switch. It now shows twelve presets in four fixed columns and rebuilds the labels live.
+- **Tutor audio dropped short blocks in long sessions.** The helper queued each 30 ms TrueSpeech
+  block on its own, so the four-buffer device ring was 120 ms instead of the intended 960 ms. A
+  41-minute live class dropped 1,000 blocks (about 30 seconds of PCM) without a reported gap.
+  Live playback now batches one 240 ms frame per buffer; the stress check reports no starvation
+  with and without forced garbage collections.
 - **Tutor audio could wedge after a garbage collection.** WinMM keeps a `WAVEHDR` pointer until
   the buffer completes. A compacting GC could move a managed header, lose `WHDR_DONE`, and leave
   all four buffers queued forever with no error. All four headers now live in one pinned blittable

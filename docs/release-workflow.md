@@ -8,9 +8,11 @@ The goal is that code, documentation, screenshots, and the GitHub release never 
 
 The project uses semantic versioning with a beta suffix:
 
-- `3.0.0-beta.1` — the first public beta, released 2026-12-04. It is the current release and the
-  baseline for later betas.
-- `3.0.0-beta.2` — the next beta, not published yet.
+- `3.0.0-beta.1` — the first public beta, released 2026-12-04. It stays published as the baseline
+  for later betas.
+- `3.0.0-beta.2` — the second public beta, released 2026-12-04. It is the current release and adds
+  the 240 ms tutor-audio fix.
+- `3.0.0-beta.3` — the next beta, not published yet.
 - `3.0.0` — first stable release.
 - `3.0.1` — patch after stable.
 
@@ -35,6 +37,7 @@ derives it from the project version and `build-installer.ps1` passes it to Inno:
 | --- | --- |
 | `3.0.0-beta.1` | `3.0.0.1` |
 | `3.0.0-beta.2` | `3.0.0.2` |
+| `3.0.0-beta.3` | `3.0.0.3` |
 | `3.0.0` | `3.0.0.0` |
 | `3.0.1` | `3.0.1.0` |
 | `3.0.0.4` | `3.0.0.4` |
@@ -267,7 +270,7 @@ git log --oneline origin/main..main
 Tag the final verified commit and push only `main` and that tag:
 
 ```powershell
-$version = '3.0.0-beta.1'
+$version = '3.0.0-beta.2'
 git tag -a "v$version" -m "SVU Sessions Launcher $version"
 git push origin main
 git push origin "v$version"
@@ -350,7 +353,7 @@ Beta software. The main flows work; bugs are expected.
 Publish a new release with both assets and the checksum file:
 
 ```powershell
-$version = '3.0.0-beta.1'
+$version = '3.0.0-beta.2'
 gh release create "v$version" `
   ".\dist\SVU-Sessions-Launcher-$version-win-x64-setup.exe" `
   ".\dist\SVU-Sessions-Launcher-$version-win-x64.zip" `

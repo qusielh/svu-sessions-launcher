@@ -151,7 +151,7 @@ install can keep serving the previous copy from the WebView2 cache.
 
 | Path | Purpose |
 | --- | --- |
-| `Program.cs` | Reads length-prefixed records from stdin, decodes frames, and dispatches playback/control commands. `--stress <sec>` / `--double` exercise the real device path without a session; `--gc` adds a forced compacting collection about once per second. |
+| `Program.cs` | Reads length-prefixed records from stdin, decodes frames, and dispatches playback/control commands. Live playback queues one 240 ms decoded frame per device buffer; file/WAV output stays block at a time. `--stress <sec>` / `--double` exercise the real device path without a session, `--frame` feeds the live 240 ms unit, and `--gc` adds a forced compacting collection about once per second. |
 | `TrueSpeechDecoder.cs` | Wraps the OS TrueSpeech ACM codec; logs prepare/convert/empty failures and reopens the stream after a failure. |
 | `WavePlayer.cs` | `waveOut` playback with four pinned `WAVEHDR` slots in one blittable array (the driver keeps each pointer until completion); counts starved/prepare/write/unprepare blocks, resets a failed header, and writes a close summary. |
 | `SessionVolume.cs` | Core Audio per-process mute and volume for the helper's own session. |
