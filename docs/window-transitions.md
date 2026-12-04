@@ -2,8 +2,7 @@
 
 Design for maximize, restore, minimize, and restore-from-taskbar on the studio,
 chat, viewer, and sign-in windows, the chat's open and close, and the studio and
-sign-in first appearance. Target release: `3.0.0-beta.2` on local `dev`
-(unpublished; the public release remains `3.0.0-beta.1`).
+sign-in first appearance. Shipped in `3.0.0-beta.2`.
 
 ## Goal
 
