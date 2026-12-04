@@ -307,7 +307,21 @@ retired: its release page is removed and its download links are not revived.
 ## Step 7 — Publish the GitHub release
 
 Write the notes to a file so they can be reviewed before publishing. The repository keeps the
-final text under `docs/releases/`; the template is at the end of this file. A short form:
+final text under `docs/releases/`; the template is at the end of this file.
+
+### Summary page, extended notes
+
+The published release body is a short summary, the same shape as the README: the release
+intro, one grouped line per changed area, the security notes, requirements, assets, and links to
+the long form. Keep the full fix list, inherited constraints, and scope boundaries in
+`docs/releases/<version>-details.md`. The summary file, `docs/releases/<version>.md`, is the
+`--notes-file` source and links the details file with an absolute
+`https://github.com/.../blob/main/...` URL: release notes are not repository content, so a
+relative link breaks on the release page. When the release body is edited, run
+`gh release edit <tag> --notes-file ...` in the same change or the page and the file drift.
+`3.0.0-beta.2` follows this split.
+
+A short form:
 
 ```markdown
 ## SVU Sessions Launcher <version>
@@ -435,8 +449,10 @@ For a small fix:
 
 ## Release notes template
 
-Keep a file per release under `docs/releases/` if the notes are long enough to review. The file
-is the source for `gh release create --notes-file`, and it stays in the repository as a record.
+Keep a file per release under `docs/releases/` if the notes are long enough to review. The pair
+is `<version>.md` for the summary page and `<version>-details.md` for the extended record. The
+summary is the source for `gh release create --notes-file`, and it stays in the repository as a
+record; the details file is linked from the summary.
 
 ```markdown
 # 3.0.0-beta.N
