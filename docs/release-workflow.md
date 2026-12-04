@@ -1,24 +1,23 @@
 # Release and update workflow
 
 This is the repeatable process for changing the launcher and publishing it. It covers a normal
-feature release, a small patch, and the special case of republishing a beta whose asset was
-superseded. The goal is that code, documentation, screenshots, and the GitHub release never drift
-apart.
+feature release and a small patch. Published betas are immutable: a fix ships in the next beta.
+The goal is that code, documentation, screenshots, and the GitHub release never drift apart.
 
 ## Versioning
 
 The project uses semantic versioning with a beta suffix:
 
-- `3.0.0-beta.1` — the first public beta (retired; its release and tag were removed after
-  `3.0.0-beta.2` passed verification).
-- `3.0.0-beta.2` — the current public release. It adds the in-place updater, the exact viewer
-  presets, and the December session-reliability fixes.
+- `3.0.0-beta.1` — the first public beta, released 2026-12-04. It is the current release and the
+  baseline for later betas.
+- `3.0.0-beta.2` — the next beta, not published yet.
 - `3.0.0` — first stable release.
 - `3.0.1` — patch after stable.
 
-Only one public release exists at a time. A new version is published and verified first, then the
-previous release and its remote tag are removed. Beta.1 was retired only after beta.2's assets,
-silent install, fresh-clone build, and public downloads were checked.
+Public betas stack. Each verified beta stays published beside the ones before it, so students can
+see the project's history and download an older build if a newer one misbehaves. Do not delete or
+replace a published release except for a security or integrity emergency, and record that
+decision first. `3.0.0-beta.1` is the first beta and stays the first entry in that history.
 
 The version has two sources of truth:
 
@@ -27,7 +26,7 @@ The version has two sources of truth:
 
 `build-release.ps1` and `build-installer.ps1` read the project version and use it in the asset
 names, so those two must match. Release notes and the Git tag use the same string with a `v`
-prefix (`v3.0.0-beta.2`).
+prefix (`v3.0.0-beta.1`).
 
 The installer's executable properties need a four-part numeric version, so `build-version.ps1`
 derives it from the project version and `build-installer.ps1` passes it to Inno:
@@ -73,11 +72,9 @@ order it was verified, with the code, comments, README, and docs that belong to 
 
 Run this before touching the version:
 
-- [ ] The owner explicitly approved this public release — a new tag, or a replacement of the
-      current release's build/assets. Without that approval, stop here; the public repository
-      keeps its single release. Never add or replace a release on your own judgment.
-- [ ] The previous release stays published until this one passes every check below. Retire it
-      only afterwards, so students always have a working download.
+- [ ] The owner explicitly approved this public release. Without that approval, stop here and do
+      not create, delete, or replace a release. Never publish on your own judgment.
+- [ ] Older releases stay published. Do not delete or retag one to make room for this release.
 - [ ] If the change touches sign-in, the session list, audio, chat, sharing, or the viewer, the
       affected flow was exercised in a real session, or the remaining live check is stated
       honestly in the release notes.
@@ -194,9 +191,8 @@ Use `.\build-release.ps1` alone only when you need the portable zip without the 
 Installed copies adopt a release through the in-app updater, so every publish must keep this
 contract:
 
-- The tag is a newer semantic version than the running build (`v3.0.0-beta.3` beats
-  `3.0.0-beta.2`). A same-version republish never triggers the check; a code change needs a new
-  version.
+- The tag is a newer semantic version than the running build (`v3.0.0-beta.2` beats
+  `3.0.0-beta.1`). A published version is immutable; a code change ships as a higher version.
 - The release has `SVU-Sessions-Launcher-<version>-win-x64-setup.exe` and `SHA256SUMS.txt`.
   `build-installer.ps1` writes both; `SHA256SUMS.txt` must contain the setup's line in the
   `SHA256  <hash>  <name>` form. Without both assets the banner stays a "View release" link.
@@ -271,38 +267,28 @@ git log --oneline origin/main..main
 Tag the final verified commit and push only `main` and that tag:
 
 ```powershell
-$version = '3.0.0-beta.2'
+$version = '3.0.0-beta.1'
 git tag -a "v$version" -m "SVU Sessions Launcher $version"
 git push origin main
 git push origin "v$version"
 ```
 
-Use an annotated tag. The tag points at the source that produced the published artifacts. A
-documentation-only commit may be tagged after the artifact build only when `build-installer.ps1`
-copies none of the changed files and a clean build from the tag still succeeds; otherwise rebuild
-from the tagged line and re-verify. `v3.0.0-beta.2` was tagged at a docs commit after the binary
-build, and a fresh clone of the tag built with 0 warnings and 0 errors.
+Use an annotated tag. The tag points at the source that produced the published artifacts. If a
+documentation-only commit follows the build, either tag that commit after confirming the build
+copied none of the changed files, or rebuild from the tag and re-verify.
 
 Never push with `--tags`; it publishes every local tag, including private ones. Push the one tag
 by name.
 
-### Republishing an existing beta version
+### Do not replace a published beta
 
-Sometimes the current version must stay the same because the code did not change, but the
-packaging, documentation, or screenshots did. Republish only the current release, and only with
-owner approval; republishing never restores a retired version.
+A published beta is immutable. If a package has a defect, fix it and publish the next beta with a
+higher version; do not delete the old release or overwrite its assets. The updater and Inno treat
+the version as the identity of the build, and an old download must keep the bytes its notes
+describe.
 
-If the source changed, remove the old release and tag first, because a published tag must never
-silently point at different content:
-
-```powershell
-$version = '3.0.0-beta.2'
-gh release delete "v$version" --yes --cleanup-tag
-git push origin ":refs/tags/v$version"   # only if the remote tag still exists
-```
-
-Then rebuild, recreate the tag at the new commit, and publish again. A retired version stays
-retired: its release page is removed and its download links are not revived.
+Only a security or integrity emergency may justify replacing an asset. That needs the owner's
+explicit approval and a recorded decision, and the notes must say what was replaced and why.
 
 ## Step 7 — Publish the GitHub release
 
@@ -312,14 +298,14 @@ final text under `docs/releases/`; the template is at the end of this file.
 ### Summary page, extended notes
 
 The published release body is a short summary, the same shape as the README: the release
-intro, one grouped line per changed area, the security notes, requirements, assets, and links to
-the long form. Keep the full fix list, inherited constraints, and scope boundaries in
+intro, one grouped line per changed area, the download and requirement notes, and links to the
+long form. Keep the full fix list, inherited constraints, and scope boundaries in
 `docs/releases/<version>-details.md`. The summary file, `docs/releases/<version>.md`, is the
 `--notes-file` source and links the details file with an absolute
 `https://github.com/.../blob/main/...` URL: release notes are not repository content, so a
 relative link breaks on the release page. When the release body is edited, run
 `gh release edit <tag> --notes-file ...` in the same change or the page and the file drift.
-`3.0.0-beta.2` follows this split.
+`3.0.0-beta.1` follows this split.
 
 A short form:
 
@@ -356,14 +342,15 @@ Beta software. The main flows work; bugs are expected.
 - TrueSpeech ACM codec for tutor voice
 
 ### Assets
-- `SVU-Sessions-Launcher-<version>-win-x64-setup.exe` — SHA256: `<hash>`
-- `SVU-Sessions-Launcher-<version>-win-x64.zip` — SHA256: `<hash>`
+- `SVU-Sessions-Launcher-<version>-win-x64-setup.exe`
+- `SVU-Sessions-Launcher-<version>-win-x64.zip`
+- `SHA256SUMS.txt`
 ```
 
 Publish a new release with both assets and the checksum file:
 
 ```powershell
-$version = '3.0.0-beta.2'
+$version = '3.0.0-beta.1'
 gh release create "v$version" `
   ".\dist\SVU-Sessions-Launcher-$version-win-x64-setup.exe" `
   ".\dist\SVU-Sessions-Launcher-$version-win-x64.zip" `
@@ -386,42 +373,28 @@ gh api repos/qusielh/svu-sessions-launcher/releases/latest --jq '{tag_name, isPr
 
 For a stable release, use the same flow and remove "beta" from the title.
 
-### Replace assets on an existing release
+### Security emergency only
 
-```powershell
-$version = '3.0.0-beta.2'
-gh release upload "v$version" `
-  ".\dist\SVU-Sessions-Launcher-$version-win-x64-setup.exe" `
-  ".\dist\SVU-Sessions-Launcher-$version-win-x64.zip" `
-  ".\dist\SHA256SUMS.txt" `
-  --clobber
-
-gh release edit "v$version" `
-  --notes-file ".\docs\releases\$version.md"
-```
-
-`--clobber` replaces an asset with the same filename. State the replacement in the notes.
+Replacing an asset is the exception above. It needs the owner's explicit approval and a recorded
+decision; use `gh release upload <tag> <assets> --clobber` and state the old and new hashes and the
+reason in the notes. Do not do this for a normal bug fix.
 
 ## Step 8 — Verify the published release
 
 - [ ] The release page shows the correct title, tag, notes, and both assets.
 - [ ] The release is visible: `releases/latest` returns it and the repository sidebar shows it.
       A `404` from the latest endpoint usually means the release is marked prerelease or draft.
-- [ ] The setup and zip download, and their SHA256 values match `SHA256SUMS.txt` and the notes.
-- [ ] The release feed selects the new tag from an older build, and the checker finds both the
-      setup and `SHA256SUMS.txt` for it.
+- [ ] The setup and zip download, and their SHA256 values match `SHA256SUMS.txt`; the details
+      file lists the same values.
+- [ ] The release feed selects the new tag from an older build (when one exists), and the checker
+      finds both the setup and `SHA256SUMS.txt` for it.
 - [ ] The installer publishes the expected version and does not request elevation.
 - [ ] The extracted zip launches on a machine with only the documented runtimes.
-- [ ] For a same-version refresh, any old asset with the same name was replaced and the notes say
-      so.
 - [ ] README images render on GitHub (relative `docs/images/...` paths, committed files). Release
       notes may use a `raw.githubusercontent.com` URL because they are not repository content.
 - [ ] The README download link points at the new release.
-- [ ] Exactly one public release remains. `gh release list` shows only the new version and
-      `git ls-remote --tags origin` shows only its tag. The previous release and remote tag are
-      retired only after every check above passed.
-- [ ] For a same-version republish, the release and tag were deleted before the new tag was
-      created, and the notes state that the assets were replaced.
+- [ ] The new release is published and the older releases remain available. `gh release list`
+      shows the new tag and the previous ones; no published tag was deleted or retagged.
 - [ ] No credentials, logs, or personal data are attached to the release.
 
 ## Patch workflow (after stable)
@@ -440,12 +413,10 @@ For a small fix:
 
 ## Rollback
 
-- **Bad release, same version not yet adopted:** delete the release and tag, fix, rebuild, and
-  republish. State that the asset was replaced.
-- **Bad release already adopted:** publish a new patch version that reverts or fixes. Do not move
-  the old tag; users and caches may already have it.
-- **Bad local change:** use `git revert <commit>` on `main` and publish a patch. Keep the history
-  honest rather than force-pushing a shared branch.
+- **Bad release:** publish the next beta with the fix. Do not delete or retag a published release;
+  users, caches, and the update feed may already reference it.
+- **Bad local change:** use `git revert <commit>` on `main` and publish the next beta. Keep the
+  history honest rather than force-pushing a shared branch.
 
 ## Release notes template
 
@@ -476,8 +447,9 @@ record; the details file is linked from the summary.
 - ...
 
 ## Assets
-- `SVU-Sessions-Launcher-<version>-win-x64-setup.exe` — SHA256: `<hash>`
-- `SVU-Sessions-Launcher-<version>-win-x64.zip` — SHA256: `<hash>`
+- `SVU-Sessions-Launcher-<version>-win-x64-setup.exe`
+- `SVU-Sessions-Launcher-<version>-win-x64.zip`
+- `SHA256SUMS.txt`
 ```
 
 ## What not to do
@@ -486,8 +458,8 @@ record; the details file is linked from the summary.
   commit; the release is a tag on that line.
 - Do not publish a zip or setup that was not produced by `build-installer.ps1` (or
   `build-release.ps1` for the zip alone) from the tagged source.
-- Do not reuse a version for different code once users may have downloaded it. A packaging-only
-  refresh may keep the version; a code change needs a new one.
+- Do not reuse a published version for different code or assets. Every change ships as a new,
+  higher beta.
 - Do not run `git add -A` or `git push --tags`; both can publish files or tags that were never
   reviewed.
 - Do not push a private development branch, its audit documents, or an account identifier to the
