@@ -12,12 +12,16 @@ Reports with a log file are welcome in
 
 ## Download
 
-The [Releases](https://github.com/qusielh/svu-sessions-launcher/releases) page has two assets:
+The [Releases](https://github.com/qusielh/svu-sessions-launcher/releases) page has two downloads
+and a checksum file:
 
 - `SVU-Sessions-Launcher-3.0.0-beta.2-win-x64-setup.exe` — recommended. Per-user install, Start
   Menu shortcuts, and an uninstaller.
 - `SVU-Sessions-Launcher-3.0.0-beta.2-win-x64.zip` — portable. Extract it and run
   `SvuSessionsLauncher.exe`.
+
+The release also publishes `SHA256SUMS.txt`; compare it after download. The in-app updater
+requires the setup's line in that file.
 
 Windows 10 or 11 x64, the .NET 10 Desktop Runtime (x64), and the WebView2 Runtime are required.
 Tutor voice also needs the .NET 10 Runtime (x86) and the TrueSpeech codec. The installer checks
