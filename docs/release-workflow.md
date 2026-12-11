@@ -30,6 +30,10 @@ The version has two sources of truth:
 names, so those two must match. Release notes and the Git tag use the same string with a `v`
 prefix (`v3.0.0-beta.1`).
 
+The release workflow enforces this. A tag whose version does not match `<Version>`, whose README
+bold line is stale, whose release notes file is missing, or that does not point at a commit on
+`main` fails before anything is built. Tag the exact commit that contains the bump and the notes.
+
 The installer's executable properties need a four-part numeric version, so `build-version.ps1`
 derives it from the project version and `build-installer.ps1` passes it to Inno:
 
@@ -99,8 +103,75 @@ Run this before touching the version:
       changed; blur tutor names, and blur student usernames and avatar initials in chat images.
 - [ ] Any timing claim names the action measured and the conditions, and comes from a recorded
       run. Compare join to join, not app startup to join.
+- [ ] The version bump is already on `main`; the tag will point at that commit.
+- [ ] `docs/releases/<version>.md` exists and the README bold version line matches `<Version>`.
+- [ ] If this release should be signed, the `SIGNING_PFX_BASE64`, `SIGNING_PFX_PASSWORD`, and
+      optional `SIGNING_TIMESTAMP_URL` secrets are set and the certificate is valid. If they are
+      not set, the release is unsigned and the notes must say so.
 - [ ] [Inno Setup 6](https://jrsoftware.org/isdl.php) is installed if this release includes the
-      installer.
+      installer. The workflow installs it on the runner.
+
+## Automated release build (GitHub Actions)
+
+The public release is built by `.github/workflows/release.yml` from the exact commit the tag
+points at. This is the primary path; the manual commands later in this file are the fallback when
+Actions is unavailable or a local rebuild is needed.
+
+**Trigger.** Pushing an annotated tag `v<version>` runs the build. A manual run
+(`workflow_dispatch`) builds the current default-branch commit and uploads the assets without
+creating a release, so the pipeline can be exercised without a tag.
+
+**Guards.** The run stops before building when:
+
+- the tag version and `<Version>` in `src/SvuSessionsLauncher/SvuSessionsLauncher.csproj` differ;
+- `README.md` does not show the same bold version;
+- `docs/releases/<version>.md` is missing;
+- the tagged commit is not reachable from `origin/main`.
+
+The last guard keeps releases on the public line. Tagging a `dev` commit fails even if the code is
+identical, because the public history must contain the source that produced the assets.
+
+**Build.** `windows-latest`, .NET 10, and Inno Setup 6 from Chocolatey. The workflow runs
+`build-installer.ps1`, so the assets are the same zip and setup the manual path produces. It then:
+
+- checks both SHA256 values against `SHA256SUMS.txt`;
+- checks the setup's four-part file version;
+- opens the zip and checks the required files and exclusions (no PDB, XML docs, arm64/x86
+  runtimes, or WebView2 profile);
+- verifies Authenticode signatures on the setup, launcher, and helper when signing is configured.
+
+**Signing.** Signing is optional and is skipped cleanly when no certificate is configured. To
+enable it, add repository secrets:
+
+| Secret | Meaning |
+| --- | --- |
+| `SIGNING_PFX_BASE64` | The `.pfx` file, base64-encoded. |
+| `SIGNING_PFX_PASSWORD` | The `.pfx` password. |
+| `SIGNING_TIMESTAMP_URL` | Optional RFC 3161 timestamp URL; defaults to DigiCert. |
+
+When `SIGNING_PFX_BASE64` is absent the run writes a notice and the artifacts are unsigned. When
+it is present but signing fails, the build fails instead of producing a mix of signed and unsigned
+files under a "signed" claim. Current releases are unsigned, so SmartScreen may warn.
+
+A signature proves which certificate signed the file and that the bytes were not changed after
+signing. It does not prove the program is harmless, and the in-app updater does not read it; the
+updater still verifies the published SHA256.
+
+**Draft gate.** On a tag push the workflow creates a **draft** release with the setup, zip, and
+`SHA256SUMS.txt`. It never publishes. The owner reviews the assets, the notes, and the signature
+state, then publishes the draft:
+
+```powershell
+gh release view "v<version>"
+gh release edit "v<version>" --draft=false
+```
+
+If the draft is wrong, delete the draft (it was never published) and rebuild from the same tag
+only when the code is still correct. A code defect ships as a higher version; a published release
+is immutable.
+
+**Artifacts.** Every run also uploads the three assets to the Actions run for 14 days. That copy
+is evidence for review, not a second release channel.
 
 ## Step 1 — Make the change
 
@@ -141,7 +212,10 @@ For a documentation-only change that does not alter the binary, do not bump the 
 not publish a new asset. Push the docs and update the existing release notes only if the release
 text is now wrong.
 
-## Step 4 — Build and package
+## Step 4 — Build and package (manual fallback)
+
+The automated workflow is the primary path. Use these manual commands when Actions is unavailable
+or when you need a local rebuild for verification; both paths use the same scripts.
 
 ```powershell
 .\build-installer.ps1
@@ -169,6 +243,8 @@ This is the release path because it produces both assets from one staged build. 
 - derives the four-part installer file version with `build-version.ps1`,
 - compiles `installer\SvuSessionsLauncher.iss` with Inno Setup into
   `dist\SVU-Sessions-Launcher-<version>-win-x64-setup.exe`,
+- signs the launcher, helper, and setup when `SVU_SIGN_PFX` is configured, and leaves them unsigned
+  otherwise,
 - writes both SHA256 values to `dist\SHA256SUMS.txt` and prints them.
 
 The installer is per-user (`PrivilegesRequired=lowest`), installs under
@@ -207,8 +283,11 @@ contract:
 - New features and addon files ship inside the same setup's `[Files]` section. Do not invent a
   second package or a side-by-side updater without a new decision; Inno copies new files and
   replaces changed ones on upgrade.
-- The setup is not code-signed. The updater trusts GitHub TLS plus the published SHA256, so a
-  release that omits or mismatches `SHA256SUMS.txt` is uninstallable in place by design.
+- Current releases are not code-signed. The workflow can sign the launcher, helper, and setup when
+  the signing secrets exist, but the updater does not read Authenticode; it trusts GitHub TLS plus
+  the published SHA256. A release that omits or mismatches `SHA256SUMS.txt` is uninstallable in
+  place by design either way. Signing is a separate publisher-identity signal, not a safety
+  guarantee.
 
 After publishing, verify the feed from an older build: the checker must select the new tag, the
 download must match the published digest, and "Restart and update" must relaunch the new version.
@@ -276,9 +355,12 @@ git push origin main
 git push origin "v$version"
 ```
 
-Use an annotated tag. The tag points at the source that produced the published artifacts. If a
-documentation-only commit follows the build, either tag that commit after confirming the build
-copied none of the changed files, or rebuild from the tag and re-verify.
+Use an annotated tag. The tag points at the source that produced the published artifacts. Pushing
+the tag starts the release workflow; wait for it to finish and review the draft it creates. Do not
+run the manual publish command below for a tag that already has a draft.
+
+If a documentation-only commit follows the build, either tag that commit after confirming the
+build copied none of the changed files, or rebuild from the tag and re-verify.
 
 Never push with `--tags`; it publishes every local tag, including private ones. Push the one tag
 by name.
@@ -294,6 +376,10 @@ Only a security or integrity emergency may justify replacing an asset. That need
 explicit approval and a recorded decision, and the notes must say what was replaced and why.
 
 ## Step 7 — Publish the GitHub release
+
+When the workflow created a draft, review it and publish it with
+`gh release edit "v<version>" --draft=false`. The `gh release create` command below is the manual
+fallback; do not run it for a tag that already has a draft.
 
 Write the notes to a file so they can be reviewed before publishing. The repository keeps the
 final text under `docs/releases/`; the template is at the end of this file.
@@ -416,6 +502,8 @@ For a small fix:
 
 ## Rollback
 
+- **Bad draft:** delete the draft; it was never published. Rebuild from the same tag only when the
+  code is still correct, otherwise fix forward with a higher version.
 - **Bad release:** publish the next beta with the fix. Do not delete or retag a published release;
   users, caches, and the update feed may already reference it.
 - **Bad local change:** use `git revert <commit>` on `main` and publish the next beta. Keep the
@@ -461,6 +549,14 @@ record; the details file is linked from the summary.
   commit; the release is a tag on that line.
 - Do not publish a zip or setup that was not produced by `build-installer.ps1` (or
   `build-release.ps1` for the zip alone) from the tagged source.
+- Do not tag before the version commit and release notes are on `main`; the workflow rejects a tag
+  that is not on the public line or does not match `<Version>`.
+- Do not let the workflow publish by itself. It creates a draft; publishing is a human review
+  step.
+- Do not create a tag to test the workflow. Use a `workflow_dispatch` run, which builds and uploads
+  artifacts without creating a release.
+- Do not call a build signed when the signing secrets were absent. The workflow prints the unsigned
+  state, and the release notes must say the same.
 - Do not reuse a published version for different code or assets. Every change ships as a new,
   higher beta.
 - Do not run `git add -A` or `git push --tags`; both can publish files or tags that were never

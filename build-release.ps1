@@ -112,6 +112,17 @@ Notes
     Set-Content -Path (Join-Path $app 'README.txt') -Value $releaseReadme -Encoding UTF8
     Copy-Item (Join-Path $root 'LICENSE') (Join-Path $app 'LICENSE') -Force
 
+    # Sign before zipping so the portable copy and the copy Inno embeds are the
+    # same signed bytes. Signing is a no-op when no certificate is configured.
+    . (Join-Path $root 'build-signing.ps1')
+    $signing = Get-SvuSigningContext
+    Invoke-SvuCodeSigning -Context $signing -Files @(
+        (Join-Path $app 'SvuSessionsLauncher.exe'),
+        (Join-Path $app 'SvuSessionsLauncher.dll'),
+        (Join-Path $app 'SvuVoiceHelper.exe'),
+        (Join-Path $app 'SvuVoiceHelper.dll')
+    )
+
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
     $zip = Join-Path $OutputDir "SVU-Sessions-Launcher-$version-win-x64.zip"
     if (Test-Path $zip) {

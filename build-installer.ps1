@@ -94,6 +94,12 @@ try {
         throw "Installer was not moved to $setup."
     }
 
+    # The setup is signed after Inno compiles it and before its digest is written.
+    # The app and helper were already signed before the zip was created.
+    . (Join-Path $root 'build-signing.ps1')
+    $signing = Get-SvuSigningContext
+    Invoke-SvuCodeSigning -Context $signing -Files @($setup)
+
     $zip = Join-Path $outputDir "SVU-Sessions-Launcher-$version-win-x64.zip"
     $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash
     $hash = (Get-FileHash $setup -Algorithm SHA256).Hash

@@ -24,10 +24,17 @@ The release also publishes `SHA256SUMS.txt`; compare it after download. The in-a
 requires the setup's line in that file. Older betas stay published beside the current one, so
 `3.0.0-beta.1` remains available if a newer build misbehaves.
 
+Starting with the next release, the setup and zip are built by GitHub Actions from the exact
+commit the release tag points at. The workflow creates a draft, and the maintainer reviews the
+assets and notes before publishing it. A tag that does not match the project version or does not
+point at `main` is rejected. The checksum proves that a download matches the published asset; it
+does not prove that the program is harmless. This project is unofficial and not endorsed by SVU.
+
 Windows 10 or 11 x64, the .NET 10 Desktop Runtime (x64), and the WebView2 Runtime are required.
 Tutor voice also needs the .NET 10 Runtime (x86) and the TrueSpeech codec. The installer checks
-the first two and warns about the rest. The setup is not code-signed, so SmartScreen may warn on
-first run.
+the first two and warns about the rest. Current builds are unsigned, so SmartScreen may warn on
+first run. If a code-signing certificate becomes available, later builds will be signed and
+Windows will show the publisher; the in-app updater still checks the published SHA256.
 
 The launcher checks the public release feed once per launch and shows a dismissible banner when a
 newer version exists. It sends no account data. On the installed build, the setup downloads in

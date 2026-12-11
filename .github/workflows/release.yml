@@ -1,0 +1,250 @@
+# Builds the public release from the tagged commit and creates a DRAFT release.
+#
+# The workflow never publishes by itself. A tag push builds the assets, verifies
+# the digests and package shape, and leaves a draft on GitHub for the owner to
+# review and publish. Publishing is still a deliberate human action.
+#
+# Guards before anything is built:
+#   - the tag must match <Version> in the launcher project;
+#   - README.md must show the same bold version;
+#   - docs/releases/<version>.md must exist;
+#   - the tag must point at a commit on main.
+#
+# Signing is optional. Set the repository secrets SIGNING_PFX_BASE64 (a base64
+# .pfx), SIGNING_PFX_PASSWORD, and optionally SIGNING_TIMESTAMP_URL to sign the
+# launcher, helper, and setup. Without them the build is unsigned and the run
+# says so. A signature proves publisher identity and byte integrity; it does not
+# prove the program is harmless. SHA256SUMS.txt is published either way.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install Inno Setup 6
+        run: choco install innosetup --no-progress -y
+
+      - name: Resolve and guard the version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $projectPath = 'src/SvuSessionsLauncher/SvuSessionsLauncher.csproj'
+          $xml = [xml](Get-Content -Raw $projectPath)
+          $version = ($xml.Project.PropertyGroup.Version |
+            Where-Object { $_ } |
+            Select-Object -First 1).Trim()
+
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "Could not read <Version> from $projectPath."
+          }
+
+          if ($env:EVENT_NAME -eq 'push') {
+            $tagVersion = $env:TAG_NAME -replace '^v', ''
+            if ($tagVersion -ne $version) {
+              throw "Tag '$env:TAG_NAME' does not match <Version>$version</Version> in $projectPath. Bump the project, commit, and tag that commit."
+            }
+
+            $readme = Get-Content -Raw 'README.md'
+            if ($readme -notmatch [regex]::Escape("**$version**")) {
+              throw "README.md does not show **$version**. Update the bold version line before tagging."
+            }
+
+            $notes = "docs/releases/$version.md"
+            if (-not (Test-Path -LiteralPath $notes)) {
+              throw "Missing release notes at $notes. Write them before tagging."
+            }
+
+            git fetch origin main --no-tags
+            if ($LASTEXITCODE -ne 0) {
+              throw 'Could not fetch origin/main for the release-line check.'
+            }
+            git merge-base --is-ancestor $env:GITHUB_SHA origin/main
+            if ($LASTEXITCODE -ne 0) {
+              throw "Tag '$env:TAG_NAME' does not point to a commit on main. Releases are tagged from the public line, never from dev or a feature branch."
+            }
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Release version: $version"
+
+      - name: Build the installer and zip
+        id: build
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+          SIGNING_TIMESTAMP_URL: ${{ secrets.SIGNING_TIMESTAMP_URL }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'svu-release-signing.pfx'
+          $signed = $false
+
+          if (-not [string]::IsNullOrWhiteSpace($env:SIGNING_PFX_BASE64)) {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+            $env:SVU_SIGN_PFX = $pfxPath
+            $env:SVU_SIGN_PFX_PASSWORD = $env:SIGNING_PFX_PASSWORD
+            if (-not [string]::IsNullOrWhiteSpace($env:SIGNING_TIMESTAMP_URL)) {
+              $env:SVU_SIGN_TIMESTAMP_URL = $env:SIGNING_TIMESTAMP_URL
+            }
+            $signed = $true
+            Write-Host 'A signing certificate is configured; the app files and setup will be signed.'
+          }
+          else {
+            Write-Host '::notice::No signing certificate is configured. This build will be unsigned; SHA256SUMS.txt is still published.'
+          }
+
+          try {
+            .\build-installer.ps1
+          }
+          finally {
+            if (Test-Path -LiteralPath $pfxPath) {
+              Remove-Item -LiteralPath $pfxPath -Force
+            }
+          }
+
+          "signed=$($signed.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Verify the artifacts
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGNED: ${{ steps.build.outputs.signed }}
+        run: |
+          $setup = "dist/SVU-Sessions-Launcher-$env:VERSION-win-x64-setup.exe"
+          $zip = "dist/SVU-Sessions-Launcher-$env:VERSION-win-x64.zip"
+          $sums = 'dist/SHA256SUMS.txt'
+
+          foreach ($file in @($setup, $zip, $sums)) {
+            if (-not (Test-Path -LiteralPath $file)) {
+              throw "Missing release asset: $file"
+            }
+          }
+
+          $expected = @{}
+          foreach ($line in Get-Content -LiteralPath $sums) {
+            if ($line -match '^SHA256\s+([0-9A-Fa-f]{64})\s+(.+)$') {
+              $expected[$matches[2].Trim()] = $matches[1].ToUpperInvariant()
+            }
+          }
+          foreach ($file in @($zip, $setup)) {
+            $name = Split-Path -Leaf $file
+            if (-not $expected.ContainsKey($name)) {
+              throw "SHA256SUMS.txt has no line for $name."
+            }
+            $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            if ($actual -ne $expected[$name]) {
+              throw "SHA256 mismatch for $name. Expected $($expected[$name]), got $actual."
+            }
+            Write-Host "$name  $actual"
+          }
+
+          . .\build-version.ps1
+          $expectedFileVersion = ConvertTo-InnoFileVersion $env:VERSION
+          $actualFileVersion = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
+          if ($actualFileVersion -ne $expectedFileVersion) {
+            throw "Setup file version is '$actualFileVersion'; expected '$expectedFileVersion'."
+          }
+          Write-Host "Setup file version: $actualFileVersion"
+
+          $extract = Join-Path $env:RUNNER_TEMP 'svu-zip-check'
+          if (Test-Path -LiteralPath $extract) {
+            Remove-Item -LiteralPath $extract -Recurse -Force
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $extract
+          $entries = Get-ChildItem -LiteralPath $extract -Recurse -File |
+            ForEach-Object { $_.FullName.Substring($extract.Length + 1) -replace '\\', '/' }
+
+          foreach ($required in @('SvuSessionsLauncher.exe', 'SvuVoiceHelper.exe', 'README.txt', 'LICENSE')) {
+            if ($entries -notcontains $required) {
+              throw "The zip is missing $required."
+            }
+          }
+
+          $forbidden = $entries | Where-Object {
+            $_ -match '\.(pdb|xml)$' -or
+            $_ -match '(^|/)runtimes/win-(arm64|x86)/' -or
+            $_ -match '(^|/)SvuSessionsLauncher\.exe\.WebView2/'
+          }
+          if ($forbidden) {
+            throw "The zip contains files that must not ship: $($forbidden -join ', ')"
+          }
+          Write-Host "Zip entries: $($entries.Count)"
+
+          if ($env:SIGNED -eq 'true') {
+            $signature = Get-AuthenticodeSignature -LiteralPath $setup
+            if ($signature.Status -ne 'Valid') {
+              throw "The setup signature is not valid: $($signature.Status) $($signature.StatusMessage)"
+            }
+            foreach ($name in @('SvuSessionsLauncher.exe', 'SvuSessionsLauncher.dll', 'SvuVoiceHelper.exe', 'SvuVoiceHelper.dll')) {
+              $appSignature = Get-AuthenticodeSignature -LiteralPath (Join-Path $extract $name)
+              if ($appSignature.Status -ne 'Valid') {
+                throw "$name signature is not valid: $($appSignature.Status) $($appSignature.StatusMessage)"
+              }
+            }
+            Write-Host 'Authenticode signatures verified for the setup, launcher, and helper.'
+          }
+          else {
+            Write-Host 'Signature verification skipped: this build is unsigned.'
+          }
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: svu-sessions-launcher-${{ steps.version.outputs.version }}
+          path: |
+            dist/SVU-Sessions-Launcher-${{ steps.version.outputs.version }}-win-x64-setup.exe
+            dist/SVU-Sessions-Launcher-${{ steps.version.outputs.version }}-win-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create the draft release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG_NAME: ${{ github.ref_name }}
+          SIGNED: ${{ steps.build.outputs.signed }}
+        run: |
+          $assets = @(
+            "dist/SVU-Sessions-Launcher-$env:VERSION-win-x64-setup.exe",
+            "dist/SVU-Sessions-Launcher-$env:VERSION-win-x64.zip",
+            'dist/SHA256SUMS.txt'
+          )
+          gh release create $env:TAG_NAME @assets --draft --verify-tag --title "SVU Sessions Launcher $env:VERSION" --notes-file "docs/releases/$env:VERSION.md"
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release create failed with exit code $LASTEXITCODE."
+          }
+
+          Write-Host 'Draft release created. Review the assets and notes, then publish it manually.'
+          if ($env:SIGNED -ne 'true') {
+            Write-Host '::warning::The draft assets are unsigned. Add the signing secrets and rebuild before publishing if signing is required.'
+          }

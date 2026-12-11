@@ -29,8 +29,11 @@ If you have limited time, read in this order:
 | `README.md` | User-facing overview, screenshots, requirements, build, installer, and release commands. |
 | `LICENSE` | MIT licence, copyright Qusie. |
 | `SvuSessionsLauncher.slnx` | Solution file; contains the launcher and the voice helper. |
-| `build-release.ps1` | Publishes the framework-dependent x64 build, trims it, writes `README.txt`, adds `LICENSE`, zips it, and writes `SHA256SUMS.txt`. |
-| `build-installer.ps1` | Runs the release build, then compiles the Inno Setup installer and writes both hashes. |
+| `build-release.ps1` | Publishes the framework-dependent x64 build, trims it, signs the launcher/helper when configured, writes `README.txt`, adds `LICENSE`, zips it, and writes `SHA256SUMS.txt`. |
+| `build-installer.ps1` | Runs the release build, compiles the Inno Setup installer, signs the setup when configured, and writes both hashes. |
+| `build-signing.ps1` | Optional Authenticode helper. It is a no-op without `SVU_SIGN_PFX` and fails the build if signing was requested but cannot complete. |
+| `build-version.ps1` | Maps the semantic project version to Inno's four-part numeric file version. |
+| `.github/workflows/release.yml` | Tag-driven public release build. Guards the tag against `<Version>`, README, notes, and `main`; builds on Windows; verifies hashes and package shape; creates a draft release for owner review. |
 | `installer/SvuSessionsLauncher.iss` | Per-user installer definition: custom pre-install page, shortcuts, uninstaller, runtime checks, and install flow. |
 | `installer/wizard-small.bmp` | The 55x55 app logo shown in the installer header. |
 | `.gitignore` | Excludes build output, local state, logs, captures, and release artifacts. |

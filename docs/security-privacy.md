@@ -25,8 +25,10 @@ When the feed names a newer release, an installed copy downloads that release's 
 GitHub asset URL over HTTPS into `%LOCALAPPDATA%\SVU Sessions Launcher\updates\`. The download
 carries no account data. Nothing runs until the user clicks "Restart and update", and the file
 must match the release's published SHA256 before it is started. A portable copy never downloads
-and keeps a link to the release page. The setup is not code-signed, so the update path trusts
-GitHub TLS plus the published digest, not a signing identity.
+and keeps a link to the release page. Current builds are not code-signed, so the update path
+trusts GitHub TLS plus the published digest, not a signing identity. The release workflow can sign
+future builds when a certificate is configured, but the updater does not read Authenticode; the
+SHA256 check remains the gate either way.
 
 ## Data inventory
 
@@ -243,10 +245,13 @@ until audio transfer and sharing are split and the university's backend behavior
 - Releases are framework-dependent zips; they do not bundle the .NET runtime or Java.
 - `build-release.ps1` removes WebView2 platform folders the x64 build does not use and strips
   XML documentation files, keeping the asset lean.
-- The build prints a SHA256 for the zip. Publish that hash with the release and compare it after
-  download.
-- The executable is not code-signed, so Windows SmartScreen may warn on first run. That is a
-  distribution limitation, not a reason to disable system protections.
+- The build prints a SHA256 for the zip and setup. Publish both hashes with the release and compare
+  them after download. The digest proves the file matches the published asset; it does not prove
+  the program is harmless.
+- Current builds are not code-signed, so Windows SmartScreen may warn on first run. That is a
+  distribution limitation, not a reason to disable system protections. The release workflow signs
+  the launcher, helper, and setup when a code-signing certificate is configured; signing proves
+  publisher identity and byte integrity after signing, not safety.
 
 ## Threat model
 
