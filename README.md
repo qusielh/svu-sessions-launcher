@@ -33,8 +33,8 @@ does not prove that the program is harmless. This project is unofficial and not 
 Windows 10 or 11 x64, the .NET 10 Desktop Runtime (x64), and the WebView2 Runtime are required.
 Tutor voice also needs the .NET 10 Runtime (x86) and the TrueSpeech codec. The installer checks
 the first two and warns about the rest. Current builds are unsigned, so SmartScreen may warn on
-first run. If a code-signing certificate becomes available, later builds will be signed and
-Windows will show the publisher; the in-app updater still checks the published SHA256.
+first run. If a code-signing certificate becomes available, later builds can be signed and Windows
+will show the publisher; the in-app updater still checks the published SHA256.
 
 The launcher checks the public release feed once per launch and shows a dismissible banner when a
 newer version exists. It sends no account data. On the installed build, the setup downloads in
