@@ -168,7 +168,7 @@ jobs:
 
           . .\build-version.ps1
           $expectedFileVersion = ConvertTo-InnoFileVersion $env:VERSION
-          $actualFileVersion = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
+          $actualFileVersion = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion.Trim()
           if ($actualFileVersion -ne $expectedFileVersion) {
             throw "Setup file version is '$actualFileVersion'; expected '$expectedFileVersion'."
           }
