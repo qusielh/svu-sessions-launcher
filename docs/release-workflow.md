@@ -232,7 +232,7 @@ touching the app:
 `SvuVoiceHelper` output under the redirected layout. It is a build convenience, not a packaging
 change: the assets still go to `dist\`.
 
-This is the release path because it produces both assets from one staged build. It:
+This path produces both assets from one staged build. It:
 
 - runs `build-release.ps1` to publish the launcher framework-dependently for `win-x64`,
 - copies the x86 `SvuVoiceHelper` output that `dotnet publish` does not pick up,
