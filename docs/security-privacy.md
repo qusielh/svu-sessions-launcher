@@ -6,7 +6,7 @@ is written for reviewers and for anyone deciding whether to trust a release.
 
 ## Scope
 
-The launcher is an unofficial student client. It talks to three external systems:
+The launcher is an unofficial student client. It talks to four external systems:
 
 | System | Endpoint | Transport | Authentication |
 | --- | --- | --- | --- |
@@ -51,8 +51,10 @@ intact. The availability cache is capped at 4,000 entries and is saved only afte
 availability pass; a cached link that the archive has since purged fails through the normal 404
 path. It contains no password, token, or account name.
 
-The repository contains no credentials, tokens, API keys, or personal data. Screenshots in
-`docs/images` have tutor names blurred; the signed-in username is intentionally visible.
+The repository contains no credentials, tokens, API keys, or passwords. Public screenshots and
+commit metadata can still identify people: the screenshots blur tutor and participant names, and
+the signed-in student's account name is shown with its suffix masked, not removed. Treat a
+screenshot or log as private until you have checked it.
 
 ## Credentials
 
